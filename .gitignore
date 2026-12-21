@@ -1,0 +1,12 @@
+# Private or generated files must never be published
+.env
+data/
+logs/
+uploads/
+__pycache__/
+.DS_Store
+*.xlsx
+*.xls
+*-backup-*.json
+*.csv
+!site/py/sample/sample_tradebook.csv

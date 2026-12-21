@@ -1,0 +1,889 @@
+/* ---------- Helpers ---------- */
+const FLAG = { overtrading: "Over trade limit", revenge: "Soon after a loss", held_into_expiry: "Held into expiry", after_loss_limit: "Past loss limit", expiry_day: "Expiry-day trade" };
+const CONF = { strong: "Strong evidence", leaning: "Leaning, not proven", early: "Too early to judge" };
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])).replace(/([+−])₹/g, "$1\u2060₹"); // keeps "+₹775" on one line
+const inr = (x, sign = true, rs = "₹") => {
+  if (x === null || x === undefined) return "–";
+  const n = Math.round(Math.abs(x)), s = rs + n.toLocaleString("en-IN");
+  return !n ? s : x < 0 ? "−" + s : (sign ? "+" : "") + s;
+};
+const price = x => x === null || x === undefined ? "–" : "₹" + Number(x).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+const cls = x => Math.round(x) > 0 ? "pos" : Math.round(x) < 0 ? "neg" : "";
+const pct = x => x === null || x === undefined ? "–" : x + "%";
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const D = s => new Date(s.slice(0, 10) + "T00:00:00");
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const fmt = (s, o) => D(s).toLocaleDateString("en-IN", o);
+const fmtDate = s => fmt(s, { weekday: "short", day: "numeric", month: "short" });
+const fmtLong = s => fmt(s, { weekday: "long", day: "numeric", month: "long" });
+const fmtTime = s => s.slice(11, 16);
+const held = t => t.expired ? "Expired" : t.out_date !== t.in_date ? plural(Math.round((D(t.out_date) - D(t.in_date)) / 864e5), "day") : !t.time_known ? "Same day" : t.minutes_held < 1 ? "Under 1 min" : t.minutes_held < 60 ? Math.round(t.minutes_held) + " min" : `${Math.floor(Math.round(t.minutes_held) / 60)} h ${Math.round(t.minutes_held) % 60} min`;
+const moodTag = t => t.mood && report.moods ? `<span class="mood-tag">${esc(report.moods[t.mood])}</span>` : "";
+const oddTime = t => (report.insights && report.insights.odd_times || []).filter(o => o.id === t.id);
+const fmtR = r => r === null || r === undefined ? "–" : `${r > 0 ? "+" : r < 0 ? "−" : ""}${Math.abs(r).toFixed(2)}R`;
+const flags = t => oddTime(t).map(o => `<span class="badge flag" title="Your broker's file records the ${o.when} at ${fmtTime(o.time)}">${o.when === "entry" ? "Entry" : "Exit"} after 15:30</span>`).join("") + t.flags.map(f => `<span class="badge ${f === "expiry_day" && !report.settings.no_expiry ? "" : "flag"}">${FLAG[f] || esc(f)}</span>`).join("");
+
+let report = null, month = null, week = null, chartView = "total";
+const blank = () => ({ ids: null, idsTitle: "", text: "", result: "", flag: "", month: "", mood: "", setup: "" });
+const picked = new Set();   // note keys of trades selected for bulk tagging
+let filter = blank(), sort = { key: "entry", dir: -1 };
+
+/* Requests go to a background worker in this browser (worker.js), never to a server. */
+const engine = new Worker("worker.js", { type: "module" }), waiting = new Map();
+let engineFailed = false, nextId = 1;
+const START_ERROR = "The app couldn't start. Check your internet connection and reload the page. It needs an up-to-date Chrome, Edge, Firefox or Safari.";
+function failEngine() {
+  engineFailed = true;
+  for (const done of waiting.values()) done({ ok: false, data: { error: START_ERROR } });
+  waiting.clear();
+}
+engine.onerror = failEngine;
+engine.onmessage = ({ data: m }) => {
+  if (m.ready) return;
+  if (m.failed) return failEngine();
+  const done = waiting.get(m.id); waiting.delete(m.id);
+  if (done) done({ ok: m.ok, data: JSON.parse(m.text) });
+};
+function ask(path, body, name) {
+  if (engineFailed) return Promise.resolve({ ok: false, data: { error: START_ERROR } });
+  return new Promise(done => {
+    const id = nextId++, bytes = typeof body === "string" ? new TextEncoder().encode(body).buffer : body || null;
+    waiting.set(id, done); engine.postMessage({ id, path, body: bytes, name });
+  });
+}
+async function api(path, body, name) {
+  const { ok, data } = await ask(path, body, name);
+  $("error").hidden = !!ok;
+  if (!ok) { $("error").textContent = data.error || "That didn't work. Try again."; document.querySelectorAll("dialog[open]").forEach(d => d.close()); window.scrollTo(0, 0); return null; }
+  return data;
+}
+const post = (path, body) => api(path, JSON.stringify(body || {}));
+const load = async () => { const r = await api("/api/report"); if (r) render(r); return r; };
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("show"), 3800); }
+
+/* ---------- Render ---------- */
+function render(r) {
+  const fresh = !report || report.source !== r.source || report.summary.last_date !== r.summary.last_date;
+  report = r;
+  const s = r.summary;
+  if (fresh) { month = (s.last_date || iso(new Date())).slice(0, 7); week = r.weekly.length ? r.weekly[r.weekly.length - 1].week_start : null; }
+  document.querySelectorAll("#sourceSeg button").forEach(b => {
+    const on = b.dataset.src === r.source; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
+    if (b.dataset.src === "upload") { b.disabled = !r.has_upload; b.title = r.has_upload ? "" : "Add a tradebook first"; }
+  });
+  const y = { day: "numeric", month: "short", year: "numeric" };
+  $("range").textContent = [
+    r.source === "sample" ? "Made-up sample trades." : "",
+    s.first_date ? `${fmt(s.first_date, y)} to ${fmt(s.last_date, y)}, ${plural(s.trades, "trade")}.` : "No trades in this data yet.",
+    s.trades_without_time ? `${plural(s.trades_without_time, "older trade")} have no times, so time-based checks skip them.` : "",
+    r.skipped_rows ? `${plural(r.skipped_rows, "row")} in the file couldn't be read.` : "",
+  ].filter(Boolean).join(" ");
+  $("footNote").textContent = "P&L is after charges. Each day's charges are shared among that day's trades by turnover. A partial exit counts as its own trade. Unsold options past expiry are counted as expiring worthless. Describes your past trades only; not investment advice.";
+  renderFiles(r);
+  renderOverview(r); renderCalendar(); renderPatterns(r); renderResults(r.insights); renderSetups(r); renderCombos(r.combos); renderDrawdown(r.insights && r.insights.drawdown); renderCommitment(r); renderSim(r); renderAudit(r.audit, r.rules);
+  renderTradeFilters(); renderTrades(); renderTradeTables(r); renderSettings(r);
+}
+
+function renderOverview(r) {
+  const s = r.summary, d = r.discipline;
+  const src = { ledger: "exact, from your ledger", calculated: "worked out from your broker's rates",
+    mixed: `exact from your ledger except ${plural(s.estimated_charge_days, "day")} worked out from your broker's rates`, estimate: "estimated" }[s.charges_source] || "";
+  setNum($("netPnl"), s.pnl, "inr"); $("netPnl").className = "hero-num " + cls(s.pnl);
+  const heroCard = $("netPnl").closest(".card"); heroCard.classList.toggle("up", s.pnl > 0); heroCard.classList.toggle("down", s.pnl < 0);
+  $("netHint").textContent = `${inr(s.gross)} before ${inr(s.total_charges, false)} in charges${src ? ` (${src})` : ""}`;
+  $("chargeSplit").textContent = chargeLine(s.charges_detail);
+  setNum($("score"), d.score, "int");
+  $("ringBox").setAttribute("aria-label", `Discipline score ${d.score} out of 100, level ${d.level ? d.level.name : ""}`);
+  setRing(d.score);
+  if (d.level) {
+    $("levelName").textContent = d.level.name;
+    $("ladder").innerHTML = d.level.levels.map((n, i) => `<i class="${i <= d.level.index ? "on" : ""}" title="${esc(n)}"></i>`).join("");
+    $("levelNext").textContent = d.level.next ? `${plural(d.level.points_to_next, "point")} to ${d.level.next}` : "Top level";
+  }
+  $("streak").hidden = false;
+  $("streakText").textContent = d.current_streak ? `${d.current_streak}-day clean streak · best ${d.best_streak}` : `Best clean streak: ${plural(d.best_streak, "day")}`;
+  renderMilestones(r.milestones || []);
+  const last = r.days.slice(-20);
+  $("dayboxes").innerHTML = last.map(x => `<button class="${x.clean ? "" : "broke"}" data-day="${x.date}" title="${fmtDate(x.date)}: ${x.clean ? "kept every rule" : "broke a rule"}" aria-label="${fmtDate(x.date)}: ${x.clean ? "kept every rule" : "broke a rule"}"></button>`).join("");
+  $("dayboxNote").textContent = last.length ? `Last ${plural(last.length, "trading day")}. Filled means you kept every rule.` : "";
+  $("planFacts").innerHTML = [["Days that kept every rule", `${d.clean_days} of ${d.total_days}`], ["Trades that kept every rule", `${d.clean_trades} of ${d.total_trades}`]]
+    .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("");
+  $("headline").hidden = !r.headline; $("headlineText").textContent = r.headline || "";
+  $("stats").innerHTML = [["Win rate", s.win_rate, `${s.wins} of ${plural(s.trades, "trade")}`, "", "pct"], ["Average win", s.avg_win, "per winning trade", "pos", "inr"], ["Average loss", s.avg_loss, "per losing trade", "neg", "inr"],
+    ["Average trade", s.avg_pnl, "after charges", cls(s.avg_pnl), "inr"], ["Profit and loss days", `${s.green_days} / ${s.red_days}`, "up days / down days"]]
+    .map(([l, v, h, c, f]) => `<div><div class="note">${l}</div><div class="v ${c || ""}" ${f && v !== null && v !== undefined ? `data-n="${v}" data-f="${f}"` : ""}>${f ? fmtNum(v, f) : v}</div><div class="note">${h}</div></div>`).join("");
+  animateNumbers($("stats"), true);
+  const key = [r.source, s.trades, s.pnl, chartView].join("|");
+  renderChart(key !== renderOverview.key); renderOverview.key = key;
+}
+
+const COMMIT_BADGE = { kept_so_far: ["good", "Kept so far"], kept: ["good", "Kept"], broken: ["flag", "Broken"], no_trades: ["", "No trades yet"],
+  not_tested: ["", "Not tested"], not_tested_yet: ["", "Not tested yet"], upcoming: ["strong", "Starts Monday"] };
+const PARAM_UI = {
+  expiry_window: p => `<label>From<input type="time" class="field" data-cp="from" value="${p.from}"></label><label>To<input type="time" class="field" data-cp="to" value="${p.to}"></label>`,
+  max_trades: p => `<label>Trades a day<span class="unit"><input type="number" min="1" max="50" data-cp="max" value="${p.max}"></span></label>`,
+  no_before: p => `<label>Time<input type="time" class="field" data-cp="time" value="${p.time}"></label>`,
+  no_after: p => `<label>Time<input type="time" class="field" data-cp="time" value="${p.time}"></label>`,
+  cool_off: p => `<label>Wait<span class="unit"><input type="number" min="1" max="240" data-cp="minutes" value="${p.minutes}"> min</span></label>`,
+  daily_stop: p => `<label>Daily loss<span class="unit">₹ <input type="number" min="1" step="any" data-cp="amount" value="${p.amount}"></span></label>`,
+};
+let commitWeek = "next";
+function weekRange(mon) { const d = D(mon); const f = new Date(d); f.setDate(d.getDate() + 4); return `${fmt(mon, { day: "numeric", month: "short" })} to ${f.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`; }
+function showCommitForm(kind, params, note, cancellable) {
+  const C = report.commitments, T = C.templates;
+  $("cKind").innerHTML = Object.entries(T).map(([k, v]) => `<option value="${k}">${esc(v.title)}</option>`).join("");
+  $("cKind").value = kind || "expiry_window";
+  const draw = p => { $("cParams").innerHTML = PARAM_UI[$("cKind").value]({ ...T[$("cKind").value].params, ...(p || {}) }); };
+  draw(params); $("cKind").onchange = () => draw();
+  commitWeek = C.weeks.current ? "current" : "next";
+  document.querySelectorAll("[data-week-pick]").forEach(b => {
+    const ok = !!C.weeks[b.dataset.weekPick]; b.disabled = !ok; b.title = ok ? weekRange(C.weeks[b.dataset.weekPick]) : "This week has ended";
+    b.classList.toggle("on", b.dataset.weekPick === commitWeek); b.setAttribute("aria-pressed", b.dataset.weekPick === commitWeek);
+  });
+  $("cNote").textContent = (note ? note + " " : "") + `Only trades entered after you save it count, and it's never backdated. ${C.weeks.current ? "" : "This week has ended, so it will be for next week."}`;
+  $("cCancel").hidden = !cancellable; $("commitForm").hidden = false;
+}
+function renderCommitment(r) {
+  const C = r.commitments, body = $("commitBody"), badge = $("commitBadge"), A = C && C.active, R = C && C.review;
+  $("commitForm").hidden = true;
+  if (r.source === "sample") {
+    $("commitTitle").textContent = "One commitment a week"; badge.innerHTML = ""; $("commitHistory").hidden = true; $("commitSub").hidden = false;
+    body.innerHTML = `<p class="note mt-1">Commitments are judged on your own trades. Switch to My trades to choose one.</p>`; return;
+  }
+  $("commitSub").hidden = !!(A || R);
+  const brokeList = j => j.breaking_ids.length ? `<h3 style="margin-top:14px">Trades that broke it</h3>${tradeList(r.trades.filter(t => j.breaking_ids.includes(t.id)))}` : "";
+  const status = j => { const [c, l] = COMMIT_BADGE[j.status] || ["", j.status]; return `<span class="badge ${c}">${l}</span>`; };
+  if (A) {
+    $("commitTitle").textContent = A.status === "upcoming" ? "Next week's commitment" : "This week's commitment";
+    badge.innerHTML = status(A);
+    body.innerHTML = `<p class="commit-text">${esc(A.text)}</p>
+      <p class="note">${weekRange(A.week_start)} · saved ${fmtDate(A.start)} ${fmtTime(A.start.replace("T", " "))}; only trades entered after that count.</p>
+      <p class="mt-1">${esc(A.summary)}</p>${brokeList(A)}
+      <div class="btns" style="margin-top:14px"><button class="btn ghost" data-commit-drop="${A.id}">Drop this commitment</button></div>`;
+  } else if (R) {
+    $("commitTitle").textContent = "Last week's commitment";
+    badge.innerHTML = status(R);
+    body.innerHTML = `<p class="commit-text">${esc(R.text)}</p><p class="note">${weekRange(R.week_start)}</p>
+      <p class="mt-1">${esc(R.summary)}</p>${brokeList(R)}
+      <div class="btns" style="margin-top:14px"><button class="btn" data-commit-repeat="${R.id}">Repeat it</button><button class="btn ghost" data-commit-change="${R.id}">Change it</button><button class="btn ghost" data-commit-drop="${R.id}">Drop it</button></div>`;
+  } else {
+    $("commitTitle").textContent = "One commitment a week"; badge.innerHTML = "";
+    body.innerHTML = "";
+    showCommitForm();
+  }
+  const past = (C.history || []).filter(h => !(R && h.id === R.id));
+  $("commitHistory").hidden = !past.length;
+  $("commitPast").innerHTML = past.map(h => `<div class="row"><span>${weekRange(h.week_start)}<br><span class="note">${esc(h.text)}</span></span><span style="text-align:right">${h.dropped ? `<span class="badge">Dropped</span>` : status(h)}${h.breaking_ids.length ? `<br><span class="note">${plural(h.breaking_ids.length, "trade")}, <span style="white-space:nowrap">${inr(h.breaking_net)}</span></span>` : ""}</span></div>`).join("");
+}
+
+/* ---------- What-if simulator ---------- */
+let simLast = null, simTimer = null;
+function simRules() {
+  const on = k => document.querySelector(`[data-simon="${k}"]`).checked, v = k => document.querySelector(`[data-sim="${k}"]`).value;
+  const r = {};
+  if (on("trade_limit")) r.trade_limit = v("trade_limit");
+  if (on("daily_stop")) r.daily_stop = v("daily_stop");
+  if (on("cool_off")) r.cool_off = v("cool_off");
+  if (on("no_expiry")) r.no_expiry = true;
+  if (on("block_window")) r.block_window = { from: v("from"), to: v("to") };
+  if (on("exclude_setup") && v("exclude_setup")) r.exclude_setup = v("exclude_setup");
+  return r;
+}
+function setSimRules(r) {
+  const set = (k, on, val) => { document.querySelector(`[data-simon="${k}"]`).checked = on; if (val !== undefined) document.querySelector(`[data-sim="${k}"]`).value = val; };
+  set("trade_limit", "trade_limit" in r, r.trade_limit); set("daily_stop", "daily_stop" in r, r.daily_stop); set("cool_off", "cool_off" in r, r.cool_off);
+  set("no_expiry", !!r.no_expiry); set("exclude_setup", "exclude_setup" in r, r.exclude_setup);
+  document.querySelector('[data-simon="block_window"]').checked = !!r.block_window;
+  if (r.block_window) { document.querySelector('[data-sim="from"]').value = r.block_window.from; document.querySelector('[data-sim="to"]').value = r.block_window.to; }
+  runSim();
+}
+function runSim() { clearTimeout(simTimer); simTimer = setTimeout(async () => { const r = await post("/api/simulate", { rules: simRules() }); if (r) { simLast = r; drawSim(r); } }, 250); }
+function drawSim(r) {
+  const box = $("simOut");
+  if (r.empty) { box.innerHTML = `<p class="finding">No trades to replay yet.</p><p class="note">${esc(r.caveat)}</p>`; return; }
+  const a = r.all, A = a.actual, S = a.simulated, none = !Object.keys(r.rules).length;
+  const row = (label, x, y, f, better) => `<tr><td>${label}</td><td>${f(x)}</td><td class="${x === y ? "" : better(x, y) ? "pos" : "neg"}">${f(y)}</td></tr>`;
+  const rs = Object.entries(r.reasons || {}).map(([k, n]) => `${n} ${{ limit: "by the trade limit", stop: "by the loss stop", cool_off: "by the cool-off", expiry: "on expiry day", window: "in the window", setup: "by setup" }[k]}`).join(", ");
+  const half = (h, label) => `<div><span class="note">${label}</span><br><span class="note">${fmt(h.from, { day: "numeric", month: "short" })} to ${fmt(h.to, { day: "numeric", month: "short" })} · ${plural(h.days, "trading day")}</span>
+      <p style="margin-top:8px">${inr(h.actual.net)} → <b class="${cls(h.change)}">${inr(h.simulated.net)}</b></p><p class="note">Change ${inr(h.change)} · ${plural(h.blocked, "trade")} blocked</p></div>`;
+  const v = r.split && r.split.verdict, vcls = v ? ({ held: "ok", did_not_hold: "warn", too_few: "plain", later_only: "plain", no_help: "plain" }[v.key]) : "";
+  const w = r.without_biggest;
+  box.innerHTML = `<div class="row-top"><h3>${none ? "Your actual trades" : "With these rules"}</h3>${none ? "" : `<span class="badge ${a.change > 0 ? "good" : a.change < 0 ? "flag" : ""}">${inr(a.change)}</span>`}</div>
+    <p class="note">${esc(none ? "Switch on a rule to see which trades it would block." : r.text)}</p>
+    <table class="simtable"><thead><tr><th></th><th>Actual</th><th>${none ? "Simulated" : "With rules"}</th></tr></thead><tbody>
+      ${row("Net P&amp;L", A.net, S.net, x => inr(x), (x, y) => y > x)}
+      ${row("Trades", A.trades, S.trades, x => x, () => true).replace(/class="(pos|neg)"/, "")}
+      ${row("Win rate", A.win_rate, S.win_rate, x => x === null ? "–" : x + "%", (x, y) => y > x)}
+      ${row("Largest drawdown", A.max_drawdown, S.max_drawdown, x => inr(-x), (x, y) => y < x)}
+    </tbody></table>
+    ${none ? "" : `${facts([["Trades blocked", `${a.blocked}${rs ? `<br><span class="note">${rs}</span>` : ""}`], ["Winners blocked", `${a.winners_blocked} · ${inr(a.winners_net)}`, a.winners_blocked ? "neg" : ""], ["Losers avoided", `${a.losers_avoided} · ${inr(a.losers_net)}`, a.losers_avoided ? "pos" : ""]])}
+    ${w ? `<p class="note mt-1">Without your single biggest trade (${inr(w.trade_net)} on ${fmtDate(w.date)}): ${inr(w.actual.net)} actual, ${inr(w.simulated.net)} with these rules.</p>` : ""}
+    ${r.split ? `<h3 style="margin-top:16px">Does it hold up?</h3><p class="note">Split by date, never shuffled: the earliest 70% of trading days, then the latest 30%.</p>
+      <div class="halves">${half(r.split.earlier, "Earlier trades")}${half(r.split.later, "Later check")}</div>
+      <div class="verdict ${vcls}">${esc(v.text)}</div>` : `<p class="note mt-1">Too few trading days to split into earlier and later.</p>`}
+    <div class="btns" style="margin-top:14px">${a.blocked ? `<button type="button" class="btn ghost" id="simSeeBlocked">See blocked trades</button>` : ""}
+      ${report.source === "sample" ? "" : `<input class="field" id="simName" maxlength="40" placeholder="Name (optional)" aria-label="Scenario name" style="width:160px"><button type="button" class="btn" id="simSave">Save scenario</button>`}</div>`}
+    ${r.untimed ? `<p class="note mt-1">${plural(r.untimed, "trade")} without a time skip the time-based rules.</p>` : ""}
+    <p class="note mt-1">${esc(r.caveat)} Each kept trade keeps its own net P&amp;L after charges; on days covered by your ledger the broker's actual total could differ by a few rupees.</p>`;
+  const sb = $("simSeeBlocked"); if (sb) sb.onclick = () => showTrades({ ids: new Set(r.all.blocked_ids), idsTitle: "Trades these rules would block" });
+  const sv = $("simSave"); if (sv) sv.onclick = async () => { const x = await post("/api/scenario/save", { rules: simRules(), name: $("simName").value }); if (x) { render(x); toast("Scenario saved. From now on it's tracked on new trades."); } };
+}
+function renderSim(r) {
+  const setups = [...new Set(r.trades.map(t => t.setup).filter(Boolean))];
+  const sel = $("simSetup"), cur = sel.value;
+  sel.innerHTML = setups.length ? setups.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("") : `<option value="">No setups tagged yet</option>`;
+  if (setups.includes(cur)) sel.value = cur;
+  sel.disabled = !setups.length; $("simSetupOn").disabled = !setups.length; if (!setups.length) $("simSetupOn").checked = false;
+  const list = r.scenarios || [], box = $("simSaved");
+  box.hidden = r.source === "sample";
+  box.innerHTML = `<h3>Saved scenarios</h3><p class="note">The fairest test: once saved, a scenario is tracked only on trades you enter afterwards.</p>` +
+    (list.length ? list.map(x => `<div class="saved-row"><span><b>${esc(x.name)}</b><br><span class="note">${esc(x.text)} · saved ${fmtDate(x.saved)}</span></span>
+      <span style="text-align:right">${x.since ? `<span class="note">Since you saved this: ${plural(x.since_trades, "trade")}</span><br>${inr(x.since.actual.net)} → <b class="${cls(x.since.change)}">${inr(x.since.simulated.net)}</b> <span class="note">(${plural(x.since.blocked, "blocked trade")})</span>` : `<span class="note">No trades since you saved this yet.</span>`}
+      <br><button type="button" class="linkbtn" data-sim-load="${x.id}">Load</button> · <button type="button" class="linkbtn" data-sim-del="${x.id}">Delete</button></span></div>`).join("") : `<p class="note mt-1">None yet. Set some rules above and press Save scenario.</p>`);
+  runSim();
+}
+
+function renderDrawdown(dd) {
+  const body = $("ddBody"), badge = $("ddBadge");
+  if (!dd) { badge.innerHTML = ""; body.innerHTML = `<div style="grid-column:1/-1"><p>No trading days yet, so there's no drawdown to show.</p></div>`; return; }
+  const L = dd.largest, C = dd.current, long = d => fmt(d, { weekday: "short", day: "numeric", month: "short" });
+  const from = d => d ? long(d) : "the start (₹0, before your first trade)";
+  if (!L) {
+    badge.innerHTML = `<span class="badge good">At a new high</span>`;
+    body.innerHTML = `<div style="grid-column:1/-1"><p>No fall from a peak yet: every day's closing total so far has been a new high.</p></div>`;
+    return;
+  }
+  const inFall = report.trades.filter(t => t.out_date > (L.peak_date || "") && t.out_date <= L.low_date).map(t => t.id);
+  groupLists.push({ ids: inFall, title: "Trades during your largest drawdown" });
+  badge.innerHTML = C.at_peak ? `<span class="badge good">At a new high</span>` : "";
+  body.innerHTML = `<div><span class="note">Largest fall</span><div class="big neg">${inr(-L.amount)}</div>
+      <p>From ${inr(L.peak)} on ${from(L.peak_date)} down to ${inr(L.low)} on ${long(L.low_date)}, over ${plural(L.days_in, "trading day")}.</p>
+      <p class="mt-1">${L.recovered ? `<span class="badge good">Recovered</span> back to that peak on ${long(L.recovered_date)}, ${plural(L.days_to_recover, "trading day")} after the low.` : `<span class="badge flag">Not recovered yet</span>`}</p>
+      <div class="btns"><button class="btn ghost" data-group="${groupLists.length - 1}">See these trades</button></div></div>
+    <div><span class="note">Now</span><div class="big ${C.at_peak ? "pos" : "neg"}">${C.at_peak ? "At a peak" : inr(-C.amount)}</div>
+      <p>${C.at_peak ? `Your running total of ${inr(C.total)} is the highest so far.` : `Below your peak of ${inr(C.peak)} on ${from(C.peak_date)}; ${plural(C.days_since_peak, "trading day")} since that peak.`}</p></div>`;
+}
+
+/* ---------- Motion helpers: numbers count up, the ring fills ---------- */
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const fmtNum = (v, f) => v === null || v === undefined ? "–" : f === "inr" ? inr(v) : f === "pct" ? (Math.round(v * 10) / 10) + "%" : String(Math.round(v));
+function setNum(el, v, f) { el.dataset.n = v ?? ""; el.dataset.f = f; if (el._v === undefined) el.textContent = fmtNum(v, f); animateNumbers(el.parentNode, false); }
+// Count every [data-n] inside `root` up to its value. fromZero replays it (used when a screen opens).
+function animateNumbers(root, fromZero) {
+  root.querySelectorAll("[data-n]").forEach(el => {
+    const to = el.dataset.n === "" ? null : +el.dataset.n, f = el.dataset.f, from = fromZero ? 0 : (el._v ?? 0);
+    cancelAnimationFrame(el._raf);
+    if (to === null || still() || from === to) { el.textContent = fmtNum(to, f); el._v = to; return; }
+    const t0 = performance.now(), dur = 900;
+    const step = now => {
+      const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3), v = from + (to - from) * e;
+      el.textContent = fmtNum(f === "pct" ? Math.round(v * 10) / 10 : v, f); el._v = k < 1 ? v : to;
+      if (k < 1) el._raf = requestAnimationFrame(step);
+    };
+    el._raf = requestAnimationFrame(step);
+  });
+}
+function setRing(score, replay) {
+  const c = $("ringVal"), off = String(1 - Math.max(0, Math.min(100, score)) / 100);
+  if (replay && !still()) { c.style.transition = "none"; c.style.strokeDashoffset = "1"; c.getBoundingClientRect(); c.style.transition = ""; }
+  requestAnimationFrame(() => { c.style.strokeDashoffset = off; });
+}
+function renderMilestones(list) {
+  const msKey = "tj-ms-seen-" + (report ? report.source : "x");   // remembered separately for Sample and My trades
+  let seen = null; try { seen = JSON.parse(localStorage.getItem(msKey) || "null"); } catch (e) {}
+  const got = list.filter(m => m.got).map(m => m.id), fresh = seen ? got.filter(id => !seen.includes(id)) : [];
+  $("milestones").innerHTML = list.map(m => `<div class="ms ${m.got ? "got" : ""} ${fresh.includes(m.id) ? "new" : ""}">
+    <div class="mi"><svg class="icon" aria-hidden="true"><use href="#${m.id.startsWith("streak") ? "i-streak" : "i-medal"}"/></svg></div>
+    <b>${esc(m.name)}</b><p>${esc(m.note)}</p><div class="pbar" role="meter" aria-label="${esc(m.name)} progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(m.progress * 100)}"><i style="width:${Math.round(m.progress * 100)}%"></i></div></div>`).join("");
+  $("msCount").textContent = `${got.length} of ${list.length} earned`;
+  try { localStorage.setItem(msKey, JSON.stringify(got)); } catch (e) {}
+  if (fresh.length) toast(`Milestone earned: ${list.find(m => m.id === fresh[0]).name}${fresh.length > 1 ? ` and ${fresh.length - 1} more` : ""}.`);
+}
+
+/* ---------- Chart ---------- */
+function niceTicks(lo, hi) {
+  const raw = (hi - lo || 1) / 4, p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map(m => m * p).find(x => x >= raw);
+  const out = []; for (let v = Math.floor(lo / step) * step; v < hi + step * .999; v += step) out.push(Math.round(v * 100) / 100);
+  return out;
+}
+function renderChart(anim) {
+  const el = $("chart"), days = report ? report.days : [];
+  el.classList.toggle("anim", !!anim && !still());
+  if (!days.length) { el.innerHTML = `<div class="empty">No trading days yet. Add your tradebook to see your P&amp;L here.</div>`; return; }
+  const W = el.clientWidth, H = el.clientHeight; if (!W) return;
+  let run = 0; const pts = days.map(d => ({ ...d, total: (run += d.pnl) })), total = chartView === "total";
+  const vals = pts.map(p => total ? p.total : p.pnl), ticks = niceTicks(Math.min(0, ...vals), Math.max(0, ...vals));
+  const lo = ticks[0], hi = ticks[ticks.length - 1], big = Math.max(Math.abs(lo), Math.abs(hi)) >= 1e5;
+  const lab = v => big && v ? (v < 0 ? "−" : "") + "₹" + (Math.abs(v) / 1e5).toLocaleString("en-IN", { maximumFractionDigits: 1 }) + "L" : inr(v, false);
+  const L = 58, R = total ? 12 : 4, T = 16, B = 24, band = (W - L - R) / pts.length;
+  const x = i => L + band * (i + .5), y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  let g = ticks.map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(${v === 0 ? "--muted" : "--grid"})" ${v === 0 ? 'stroke-opacity=".55"' : ""}/><text x="${L - 10}" y="${y(v) + 4}" text-anchor="end">${lab(v)}</text>`).join("");
+  let lastX = -99;
+  pts.forEach((p, i) => { if ((!i || p.date.slice(0, 7) !== pts[i - 1].date.slice(0, 7)) && x(i) - lastX > 34) { lastX = x(i); g += `<text x="${x(i) - band / 2 + 1}" y="${H - 4}">${fmt(p.date, { month: "short" })}</text>`; } });
+  const flagDot = (cx, cy, i) => `<circle class="dot" style="animation-delay:${(0.35 + 0.85 * i / pts.length).toFixed(2)}s" cx="${cx}" cy="${cy}" r="5" fill="var(--flag)" stroke="var(--surface)" stroke-width="2"/>`;
+  const ddl = total && report.insights && report.insights.drawdown && report.insights.drawdown.largest;
+  $("ddKey").hidden = !ddl;   // the shading only appears on the running total
+  if (ddl && ddl.low_i < pts.length) {
+    const x0 = ddl.peak_i >= 0 ? x(ddl.peak_i) : L, x1 = x(ddl.low_i);
+    g += `<rect x="${x0}" y="${T}" width="${Math.max(2, x1 - x0)}" height="${H - T - B}" fill="var(--neg)" fill-opacity=".10" rx="4"><title>Largest drawdown: ${inr(-ddl.amount)}</title></rect>
+      ${x1 - x0 >= 80 ? `<text x="${(x0 + x1) / 2}" y="${T + 12}" text-anchor="middle" style="fill:var(--neg)">${inr(-ddl.amount)}</text>` : ""}`;
+  }
+  if (total) {
+    const path = pts.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(p.total).toFixed(1)}`).join("");
+    g += `<defs><linearGradient id="areaFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".28"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>
+      <path class="area" d="${path}L${x(pts.length - 1)} ${y(0)}L${x(0)} ${y(0)}Z" fill="url(#areaFill)"/><path class="line" pathLength="1" d="${path}" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    const e = pts.length - 1;
+    g += pts.map((p, i) => p.clean ? "" : flagDot(x(i), y(p.total), i)).join("");
+    if (pts[e].clean) g += `<circle class="dot" style="animation-delay:1.1s" cx="${x(e)}" cy="${y(pts[e].total)}" r="4.500" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"/>`;
+  } else {
+    const bw = Math.max(2, Math.min(24, band - 2));
+    g += pts.map((p, i) => {
+      const up = p.pnl >= 0, y0 = y(0), h = Math.max(1, Math.abs(y(p.pnl) - y0)), r = Math.min(4, bw / 2, h), a = x(i) - bw / 2, b = a + bw, t = up ? y0 - h : y0 + h, k = up ? r : -r;
+      return `<path class="barv ${up ? "up" : "dn"}" style="animation-delay:${(0.6 * i / pts.length).toFixed(2)}s" d="M${a} ${y0}V${t + k}Q${a} ${t} ${a + r} ${t}H${b - r}Q${b} ${t} ${b} ${t + k}V${y0}Z" fill="var(${up ? "--pos" : "--neg"})"/>` + (p.clean ? "" : flagDot(x(i), up ? t - 9 : t + 9, i));
+    }).join("");
+  }
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="${total ? "Running total of P&L" : "P&L for each day"}, ending at ${inr(vals[vals.length - 1])}. Use the left and right arrow keys to move between days and Enter to open one. The same figures are in Trades, By day.">${g}<line id="cross" y1="${T}" y2="${H - B}" stroke="var(--muted)" visibility="hidden"/></svg>`;
+  const svg = el.firstChild, cross = svg.querySelector("#cross"), tip = $("tip"); let at = -1;
+  const show = i => {
+    at = Math.max(0, Math.min(pts.length - 1, i)); const p = pts[at], box = svg.getBoundingClientRect();
+    cross.setAttribute("x1", x(at)); cross.setAttribute("x2", x(at)); cross.setAttribute("visibility", "visible");
+    tip.innerHTML = `<b>${fmtDate(p.date)}</b><br>Day ${inr(p.pnl)}<br>Running total ${inr(p.total)}<br>${plural(p.trades_taken, "trade")} taken${p.clean ? "" : "<br>Broke a rule"}`;
+    tip.style.display = "block";
+    const left = box.left + x(at); tip.style.left = (left + 14 + tip.offsetWidth > innerWidth - 8 ? left - 14 - tip.offsetWidth : left + 14) + "px"; tip.style.top = box.top + 12 + "px";
+  };
+  const hide = () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); };
+  const idx = e => Math.floor((e.clientX - svg.getBoundingClientRect().left - L) / band);
+  svg.onpointermove = e => show(idx(e)); svg.onpointerleave = hide; svg.onblur = hide;
+  svg.onclick = e => { hide(); openDay(pts[Math.max(0, Math.min(pts.length - 1, idx(e)))].date); };
+  svg.onkeydown = e => {
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); show(at < 0 ? pts.length - 1 : at + (e.key === "ArrowRight" ? 1 : -1)); }
+    else if (e.key === "Enter" && at >= 0) { hide(); openDay(pts[at].date); }
+  };
+}
+
+/* ---------- Calendar and weekly notes ---------- */
+function renderCalendar() {
+  const days = Object.fromEntries(report.days.map(d => [d.date, d])), weeks = Object.fromEntries(report.weekly.map(w => [w.week_start, w]));
+  const inMonth = report.days.filter(d => d.date.startsWith(month)), first = D(month + "-01"), sum = inMonth.reduce((a, d) => a + d.pnl, 0), broke = inMonth.filter(d => !d.clean).length;
+  $("calTitle").textContent = first.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+  $("calSum").innerHTML = inMonth.length ? `<span class="${cls(sum)}">${inr(sum)}</span> over ${plural(inMonth.length, "trading day")}, rules broken on ${broke}` : "No trades this month";
+  $("calPrev").disabled = !report.days.length || month <= report.days[0].date.slice(0, 7);
+  $("calNext").disabled = !report.days.length || month >= report.days[report.days.length - 1].date.slice(0, 7);
+  const start = new Date(first); start.setDate(1 - (first.getDay() + 6) % 7);
+  const rows = []; let maxAbs = 1;
+  for (let c = new Date(start); iso(c).slice(0, 7) <= month;) {
+    const row = []; for (let i = 0; i < 7; i++) { row.push(iso(c)); if (days[iso(c)]) maxAbs = Math.max(maxAbs, Math.abs(days[iso(c)].pnl)); c.setDate(c.getDate() + 1); }
+    rows.push(row);
+  }
+  const weekend = rows.some(r => days[r[5]] || days[r[6]]), n = weekend ? 7 : 5;
+  const amount = v => `<span class="a ${cls(v)}">${inr(v).replace("₹", '<span class="rs">₹</span>')}</span>`;
+  $("cal").style.gridTemplateColumns = `repeat(${n + 1}, minmax(0, 1fr))`;
+  $("cal").innerHTML = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].slice(0, n).concat("Week").map(x => `<div class="dow">${x}</div>`).join("") +
+    rows.filter(r => r.slice(0, n).some(d => d.startsWith(month))).map(r => r.slice(0, n).map(d => {
+      const x = days[d], num = +d.slice(8), out = d.startsWith(month) ? "" : " out";
+      if (!x) return `<div class="cell none${out}"><span class="d">${num}</span></div>`;
+      const tint = Math.round(9 + 20 * Math.abs(x.pnl) / maxAbs);
+      return `<button class="cell${out}" data-day="${d}" style="background:color-mix(in srgb, var(${x.pnl >= 0 ? "--pos" : "--neg"}) ${tint}%, var(--surface))" aria-label="${fmtDate(d)}, ${inr(x.pnl)}, ${plural(x.trades_taken, "trade")}${x.clean ? "" : ", broke a rule"}"><span class="d">${num}</span>${x.clean ? "" : '<span class="brk"></span>'}${amount(x.pnl)}<span class="t">${plural(x.trades_taken, "trade")}</span></button>`;
+    }).join("") + (weeks[r[0]] ? `<button class="cell week" data-week="${r[0]}" aria-pressed="${r[0] === week}" aria-label="Week of ${fmtDate(r[0])}, ${inr(weeks[r[0]].pnl)}">${amount(weeks[r[0]].pnl)}<span class="t">${plural(weeks[r[0]].trades, "trade")}</span></button>` : `<div></div>`)).join("");
+  const w = weeks[week];
+  $("weekNotes").innerHTML = w ? `<h2>Week of ${fmt(w.week_start, { day: "numeric", month: "long" })}</h2><div class="amount ${cls(w.pnl)}">${inr(w.pnl)}</div><ul>${w.notes.map(x => `<li>${esc(x)}</li>`).join("")}</ul><p class="note" style="margin-top:14px">Pick a week in the calendar to read its summary. It describes what you did; it is not trading advice.</p>` : `<h2>Weekly summary</h2><p class="sub">Your first week of trades will be summed up here.</p>`;
+}
+function shiftMonth(n) {
+  const d = D(month + "-01"); d.setMonth(d.getMonth() + n); month = iso(d).slice(0, 7);
+  const w = report.weekly.filter(x => x.week_end.slice(0, 7) === month || x.week_start.slice(0, 7) === month); if (w.length) week = w[w.length - 1].week_start;
+  renderCalendar();
+}
+
+/* ---------- Patterns and rule audit ---------- */
+function renderPatterns(r) {
+  const confBadge = c => c === "strong" ? `<span class="badge strong">${CONF.strong}</span>` : c === "leaning" ? `<span class="badge flag">${CONF.leaning}</span>` : c === "early" ? `<span class="badge">${CONF.early}</span>` : "";
+  const order = { strong: 0, leaning: 1, early: 2 };
+  const list = r.patterns.slice().sort((a, b) => (!a.count - !b.count) || (order[a.conf] ?? 3) - (order[b.conf] ?? 3) || a.pnl - b.pnl);
+  $("patternCards").innerHTML = list.map(p => `<article class="card"><div class="row-top"><h3>${esc(p.title)}</h3>${p.count ? confBadge(p.conf) : ""}</div><p class="sub">${esc(p.explain)}</p>` + (!p.enabled
+    ? `<p style="margin-top:14px">This rule is off. <a class="linkbtn" href="#rulesSec">Set it in Settings</a> to measure it.</p>`
+    : !p.count ? `<div class="habit-num"><span class="amount-l">None</span></div><p class="note">No trades matched this habit.</p>`
+    : `<div class="habit-num"><span class="amount-l ${cls(p.pnl)}">${inr(p.pnl)}</span><span class="note">from ${plural(p.count, "trade")}</span></div>
+       <div class="cmp"><div class="note">Win rate</div>
+         <div class="r"><span>These trades</span><span class="track"><i style="width:${p.win_rate}%"></i></span><b>${pct(p.win_rate)}</b></div>
+         <div class="r other"><span>Your others</span><span class="track"><i style="width:${p.others_win_rate || 0}%"></i></span><b>${pct(p.others_win_rate)}</b></div></div>
+       <p class="note">Averaged ${inr(p.avg_pnl)} a trade, against ${inr(p.others_avg_pnl)} on your others. Without them your total would be ${inr(p.pnl_without)}.</p>
+       ${p.driven ? `<p class="note mt-1"><b>Mostly one trade:</b> without its biggest (${inr(p.top_net)}), these trades netted ${inr(p.without_top)}.</p>` : ""}
+       ${p.key === "expiry_day" && !r.settings.no_expiry ? `<p class="note mt-1">Your no-expiry rule is off; this is measured anyway.</p>` : ""}
+       <div class="btns"><button class="btn ghost" data-pattern="${p.key}">See these trades</button></div>`) + `</article>`).join("");
+}
+/* ---------- Where your results come from ---------- */
+let groupLists = [];   // trades behind each clickable group, by position
+function renderResults(I) {
+  if (!I) return;
+  $("splitsNote").textContent = `Your trades split different ways. Because ${I.splits_checked || "several"} groups are checked at once, a gap has to be bigger to count as strong evidence, and a split that mostly repeats a habit (such as expiry-day trades) is shown as that. Groups with fewer than 10 trades are too few to judge. Click a group to see its trades.`;
+  groupLists = [];
+  const seeBtn = (ids, title, label = "See trades") => ids && ids.length ? (groupLists.push({ ids, title }), `<div class="btns"><button class="btn ghost" data-group="${groupLists.length - 1}">${label}</button></div>`) : "";
+  const early = c => c === "early" ? `<span class="badge">${CONF.early}</span>` : "";
+  const fact = (title, big, tone, f, btn) => `<article class="card fact"><div class="row-top"><h3>${title}</h3>${early(f.conf)}</div><div class="big ${tone || ""}">${big}</div><p>${esc(f.text)}</p>${btn || ""}</article>`;
+  const cards = [];
+  const w = I.with_rules, b = I.best_day, c = I.charges, h = I.holding, z = I.size_after_loss;
+  if (w) cards.push(fact("If you'd followed every rule", inr(w.with_rules), cls(w.with_rules), w, seeBtn(w.trade_ids, "Trades that broke a rule")));
+  if (b) cards.push(fact("Your best day", b.share_pct !== null && b.share_pct <= 100 ? `${b.share_pct}%<span class="note"> of your total</span>` : inr(b.pnl), "", b, `<div class="btns"><button class="btn ghost" data-day="${b.date}">See that day</button></div>`));
+  if (c) cards.push(fact("Charges", c.share_pct !== null ? `${c.share_pct}%<span class="note"> of gross</span>` : inr(c.total, false), "", c, seeBtn(c.trade_ids, "Profit eaten by charges")));
+  if (h) cards.push(fact("Holding losers and winners", `${Math.round(h.losers_min)} <span class="note">min vs</span> ${Math.round(h.winners_min)} <span class="note">min</span>`, "", h));
+  if (z) cards.push(fact("Size after a loss", `${z.ratio_after.toFixed(1)}×<span class="note"> your usual size</span>`, "", z, seeBtn(z.trade_ids, "Trades right after a loss")));
+  $("factCards").innerHTML = cards.join("");
+
+  const split = x => {
+    const max = Math.max(1, ...x.groups.map(g => Math.abs(g.net)));
+    const conf = x.finding.conf === "strong" ? `<span class="badge strong">${CONF.strong}</span>` : x.finding.conf === "leaning" ? `<span class="badge flag">${CONF.leaning}</span>` : x.finding.conf === "early" ? early("early")
+      : x.finding.conf === "overlap" ? `<span class="badge">Same as ${esc(x.finding.overlaps)} trades</span>` : "";
+    const notes = x.groups.filter(g => g.driven).map(g => `<p class="note mt-1">* ${esc(g.label)}: one trade (${inr(g.top_net)}) makes up most of this; without it, ${inr(g.without_top)}.</p>`).join("");
+    return `<article class="card"><div class="row-top"><h3>${esc(x.title)}</h3>${conf}</div><p class="note">${esc(x.explain)}</p><p class="finding">${esc(x.finding.text)}</p>
+      <div class="grp"><span class="h">Group (trades)</span><span></span><span class="h r">Net</span><span class="h r">Won</span>` +
+      x.groups.map(g => {
+        groupLists.push({ ids: g.trade_ids, title: `${x.title}: ${g.label}` });
+        const wd = Math.abs(g.net) / max * 50;
+        return `<div class="${g.conf === "early" ? "early" : ""}" ${g.conf === "early" ? 'title="Too few trades to judge"' : ""}><button class="lab" data-group="${groupLists.length - 1}">${esc(g.label)} <small>(${g.n})</small></button>
+          <span class="track"><span class="fill" style="width:${wd}%;background:var(${g.net >= 0 ? "--pos);left:50%;border-radius:0 4px 4px 0" : "--neg);right:50%;border-radius:4px 0 0 4px"}"></span></span>
+          <span class="r ${cls(g.net)}">${inr(g.net)}${g.driven ? "*" : ""}</span><span class="r">${pct(g.win_rate)}</span></div>`;
+      }).join("") + `</div>${notes}</article>`;
+  };
+  const m = I.mood;
+  const moodCard = m.ready ? split(m) : `<article class="card"><h3>By mood</h3><p class="note">The mood you noted on each trade.</p>
+    <p class="finding">${esc(m.text || `${m.noted} of ${m.needed} trades have a mood so far. Open any trade and pick how you felt; your results by mood appear once ${m.needed} trades have one.`)}</p>
+    <div class="meter" role="meter" aria-label="Trades with a mood" aria-valuemin="0" aria-valuemax="${m.needed}" aria-valuenow="${Math.min(m.noted, m.needed)}"><div style="width:${Math.min(1, m.noted / m.needed) * 100}%"></div></div>
+    <div class="btns" style="margin-top:12px"><button class="btn ghost" data-go-trades="none">Pick trades to add a mood to</button></div></article>`;
+  const all = I.breakdowns.map(split).concat(moodCard).filter(Boolean);
+  $("splitCards").innerHTML = [0, 1].map(col => `<div class="col">${all.map((x, i) => x.replace("<article", `<article style="order:${i}"`)).filter((_, i) => i % 2 === col).join("")}</div>`).join("");
+}
+
+/* ---------- Notes ---------- */
+let noteDirty = false;
+async function saveNote(quiet) {
+  const f = $("noteForm"); if (!f) return;
+  const pressed = f.querySelector('[data-mood][aria-pressed="true"]');
+  const body = { key: f.dataset.key, mood: pressed ? pressed.dataset.mood : null, text: $("noteText").value };
+  noteDirty = false; $("noteState").textContent = "Saving…";
+  const r = await post("/api/note", body);
+  if (!r) { noteDirty = true; return; }
+  render(r);
+  if ($("noteForm") === f) $("noteState").textContent = "Saved in this browser only.";
+  if (quiet) toast("Note saved.");
+}
+$("panel").addEventListener("input", e => { if (e.target.id === "noteText") { noteDirty = true; $("noteState").textContent = "Not saved yet"; } });
+$("panel").addEventListener("submit", e => { e.preventDefault(); saveNote(false); });
+$("panel").addEventListener("close", () => { if (noteDirty) saveNote(true); });
+
+function renderSetups(r) {
+  const rk = r.risk || {}, rows = r.by_setup || [];
+  $("tagCount").textContent = `${rk.with_setup || 0} of ${plural(rk.trades || 0, "trade")} ${(rk.with_setup || 0) === 1 ? "has" : "have"} a setup and ${rk.with_stop || 0} ${(rk.with_stop || 0) === 1 ? "has" : "have"} a stop${rk.late ? ` (${rk.late} added after the exit)` : ""}. Tag trades from a trade's details, or select several on Trades.`;
+  const riskCard = rk.avg_r === null || rk.avg_r === undefined
+    ? `<article class="card"><h3>Planned risk</h3><p class="finding">${esc(rk.empty || "No stops yet.")}</p><p class="note">Stops typed in after a trade closes count only when you include them in Settings, because the app can't know what you planned at the time. A default stop counts for trades entered after you save it.</p></article>`
+    : `<article class="card"><div class="row-top"><h3>Planned risk</h3>${rk.enough ? "" : `<span class="badge">${CONF.early}</span>`}</div>
+        <p class="note">${plural(rk.used, "trade")} with a stop${rk.include_late ? ", including ones added later" : rk.late ? `; ${rk.late} added later are left out` : ""}.</p>
+        ${facts([["Average result", fmtR(rk.avg_r), cls(rk.avg_r)], ["Total planned risk", inr(rk.planned_risk, false)], ["Losses beyond the stop", `${rk.beyond} of ${rk.used}`, rk.beyond ? "neg" : ""]].concat(rk.beyond_extra ? [["Lost beyond the plan", inr(-rk.beyond_extra), "neg"]] : []))}</article>`;
+  const setupCard = !rows.length
+    ? `<article class="card"><h3>By setup</h3><p class="finding">No trades are tagged with a setup yet.</p><p class="note">Open a trade and pick a setup, or select several trades on the Trades screen and set them at once.</p></article>`
+    : `<article class="card"><h3>By setup</h3><p class="note">Setups with fewer than 10 trades are too few to judge.</p>
+       <div class="tablewrap mt-1"><table class="setup-table"><thead><tr><th>Setup</th><th class="num">Trades</th><th class="num">Net P&amp;L</th><th class="num">Won</th><th class="num">Avg R</th></tr></thead><tbody>` +
+       rows.map(x => { groupLists.push({ ids: x.trade_ids, title: `Setup: ${x.setup}` }); return `<tr class="${x.early ? "early" : ""}"><td><button class="linkbtn" data-group="${groupLists.length - 1}">${esc(x.setup)}</button>${x.early ? ` <span class="badge">Too few</span>` : ""}</td><td class="num">${x.n}</td><td class="num ${cls(x.net)}">${inr(x.net)}</td><td class="num">${x.win_rate}%</td><td class="num">${x.avg_r === null ? "–" : fmtR(x.avg_r)}${x.r_trades && x.r_trades < x.n ? ` <span class="note">(${x.r_trades})</span>` : ""}</td></tr>`; }).join("") +
+       `</tbody></table></div></article>`;
+  $("setupCards").innerHTML = setupCard + riskCard;
+}
+
+let commitPrefill = [];   // templates offered from Combined patterns, by position
+function commitBtn(m, label) {
+  if (!m || report.source === "sample") return "";
+  commitPrefill.push(m);
+  return `<button class="btn ghost" data-commit-from="${commitPrefill.length - 1}">${esc(label)}</button>`;
+}
+function renderCombos(c) {
+  commitPrefill = [];
+  const box = $("comboCards"); if (!box) return;
+  if (!c || !c.leads.length) {
+    $("comboNote").textContent = "";
+    box.innerHTML = `<div class="card empty" style="grid-column:1/-1">No combination stands out yet. ${c ? `Checked ${c.checked} combinations of time of day, expiry day, calls or puts, weekday and index.` : ""} A combination needs at least 10 trades, has to differ clearly from both of its parent groups, and must still hold without its best and worst trade.</div>`;
+    return;
+  }
+  box.innerHTML = c.leads.map(x => {
+    groupLists.push({ ids: x.trade_ids, title: x.label });
+    const row = (label, v, me) => `<div class="${me ? "me" : ""}"><span>${esc(label)} <span class="note">(${v.n})</span></span><b class="${cls(v.net)}">${inr(v.net)}</b><b>${v.win_rate}% won</b></div>`;
+    return `<article class="card combo"><div class="row-top"><h3>${esc(x.label)}</h3><span class="badge flag">${esc(x.tag)}</span></div>
+      <div class="habit-num"><span class="amount-l ${cls(x.net)}">${inr(x.net)}</span><span class="note">from ${plural(x.n, "trade")}, ${x.win_rate}% won</span></div>
+      <p class="note">Did ${x.direction} than the rest of both groups it belongs to:</p>
+      <div class="vs">${row(x.label, x, true)}${x.parents.map(p => row(p.rest_label, p)).join("")}</div>
+      <p class="note mt-1">Without its best and worst trade: ${plural(x.trimmed.n, "trade")}, ${inr(x.trimmed.net)}, ${x.trimmed.win_rate}% won. The direction holds.</p>
+      ${(x.also || []).map(o => `<p class="note mt-1"><b>Overlaps with:</b> ${esc(o.label)} (${plural(o.n, "trade")}, ${inr(o.net)}, ${o.win_rate}% won). ${o.shared} of those trades are in this lead, so it isn't shown separately.</p>`).join("")}
+      <div class="btns" style="margin-top:14px"><button class="btn ghost" data-group="${groupLists.length - 1}">See these trades</button>${commitBtn(x.commitment, "Test this as a commitment")}${(x.also || []).map(o => commitBtn(o.commitment, `Test “${o.label.toLowerCase()}” as a commitment`)).join("")}</div></article>`;
+  }).join("");
+  $("comboNote").textContent = `Checked ${c.checked} combinations; ${c.leads.length === 1 ? "this one meets" : `these ${c.leads.length} meet`} the bar. Ranked by the size of their net P&L.`;
+}
+
+function renderAudit(list, rules) {
+  const cards = list.map((a, i) => {
+    const tone = a.verdict === "protects" ? "pos" : a.verdict === "costs" ? "neg" : "";
+    let bars = "";
+    if (a.id === "limit") {
+      const alts = a.bars || a.alts, max = Math.max(1, ...alts.map(x => Math.abs(x.net)));
+      bars = `<div class="bars">` + alts.map(x => {
+        const w = Math.abs(x.net) / max * 50, cur = x.limit === rules.max_trades;
+        return `<div class="bar ${cur ? "current" : ""}"><span>Limit ${x.limit}${cur ? " (yours)" : ""}</span><span class="track"><span class="fill" style="width:${w}%;background:var(${x.net >= 0 ? "--pos);left:50%;border-radius:0 4px 4px 0" : "--neg);right:50%;border-radius:4px 0 0 4px"}"></span></span><span class="num ${cls(x.net)}">${inr(x.net)}</span></div>`;
+      }).join("") + `<p class="note">Each bar is what the trades a limit would block went on to make. Green: they made money, so that limit would have cost you. Red: they lost money, so it would have protected you.</p></div>`;
+    }
+    return `<article class="card audit" style="order:${i}"><div class="row-top"><div><h3>${esc(a.name)}</h3><p class="note">${esc(a.setting)}</p></div>
+        <div class="badges" style="justify-content:flex-end"><span class="badge ${a.on ? "good" : ""}">${a.on ? "On" : "Off"}</span><span class="badge ${a.conf === "strong" ? "strong" : a.conf === "leaning" ? "flag" : ""}">${CONF[a.conf]}</span></div></div>
+      <p class="head">${esc(a.headline)}</p><div class="amount-l ${tone}">${inr(a.amount, false)}</div>
+      <p class="line">${plural(a.n, "trade")} on ${plural(a.days, "day")}${a.n ? ` · won ${a.win_rate}% vs ${a.base_win}%` : ""}</p>
+      ${a.robustness ? `<p class="line">${esc(a.robustness.text)}</p>` : ""}
+      <div class="meter" role="meter" aria-label="Evidence" aria-valuemin="0" aria-valuemax="30" aria-valuenow="${Math.min(a.n, 30)}"><div style="width:${a.evidence.fill * 100}%"></div></div><p class="note">${esc(a.evidence.text)}</p>
+      ${bars}<div class="say">${a.coach.map(c => `<p>${esc(c)}</p>`).join("")}${a.action || a.n ? `<div class="btns">${a.action ? `<button class="btn" data-action="${i}">${esc(a.action.label)}</button>` : ""}${a.n ? `<button class="btn ghost" data-auditlist="${i}">See these trades</button>` : ""}</div>` : ""}</div></article>`;
+  });
+  // Two separate columns, so a tall card doesn't leave a gap beside it. Phones show one column in the original order.
+  $("audits").innerHTML = [0, 1].map(c => `<div class="col">${cards.filter((_, i) => i % 2 === c).join("")}</div>`).join("");
+}
+
+/* ---------- Trades ---------- */
+function setupOptions(first) {
+  return (first ? `<option value="">${first}</option>` : "") + (report.settings.setups || []).map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+}
+function renderTradeFilters() {
+  const opts = (el, first, list, val) => { el.innerHTML = `<option value="">${first}</option>` + list.map(([v, l]) => `<option value="${v}">${l}</option>`).join(""); el.value = list.some(([v]) => v === val) ? val : ""; return el.value; };
+  const used = [...new Set(report.trades.flatMap(t => t.flags))], months = [...new Set(report.trades.map(t => t.in_date.slice(0, 7)))].sort().reverse();
+  filter.flag = opts($("fFlag"), "Any habit", [["clean", "No habit flagged"]].concat(used.map(f => [f, FLAG[f] || f])), filter.flag);
+  filter.month = opts($("fMonth"), "All months", months.map(m => [m, fmt(m + "-01", { month: "long", year: "numeric" })]), filter.month);
+  const moods = Object.entries(report.moods || {});
+  filter.mood = opts($("fMood"), "Any mood", [["noted", "Has a note or mood"], ["none", "No mood yet"]].concat(moods), filter.mood);
+  const fs = $("fSetup"); fs.innerHTML = `<option value="">Any setup</option><option value="__none">No setup yet</option>` + setupOptions("");
+  const usedSetups = [...new Set(report.trades.map(t => t.setup).filter(Boolean))];
+  usedSetups.filter(x => !(report.settings.setups || []).includes(x)).forEach(x => fs.insertAdjacentHTML("beforeend", `<option value="${esc(x)}">${esc(x)} (removed from list)</option>`));
+  fs.value = [...fs.options].some(o => o.value === filter.setup) ? filter.setup : (filter.setup = "");
+  $("bulkSetup").innerHTML = setupOptions("") + `<option value="">No setup (clear)</option>`;
+  $("fText").value = filter.text; $("fResult").value = filter.result;
+}
+function renderTrades() {
+  const f = filter, words = f.text.toLowerCase().split(/\s+/).filter(Boolean);
+  const setupOk = t => !f.setup || (f.setup === "__none" ? !t.setup : t.setup === f.setup);
+  const moodOk = t => !setupOk(t) ? false : !f.mood || (f.mood === "noted" ? !!(t.mood || t.note) : f.mood === "none" ? !t.mood : t.mood === f.mood);
+  const list = report.trades.filter(t => (!f.ids || f.ids.has(t.id)) && moodOk(t) && words.every(w => (t.name + " " + (t.note || "")).toLowerCase().includes(w)) && (!f.result || (f.result === "win" ? t.pnl > 0 : t.pnl < 0)) && (!f.flag || (f.flag === "clean" ? !t.flags.length : t.flags.includes(f.flag))) && (!f.month || t.in_date.startsWith(f.month)));
+  const val = t => sort.key === "held" ? new Date(t.exit.replace(" ", "T")) - new Date(t.entry.replace(" ", "T")) : t[sort.key];
+  list.sort((a, b) => { const x = val(a), z = val(b); return (x < z ? -1 : x > z ? 1 : a.id - b.id) * sort.dir; });
+  const net = list.reduce((a, t) => a + t.pnl, 0), wins = list.filter(t => t.pnl > 0).length;
+  const odd = (report.insights && report.insights.odd_times) || [];
+  $("oddNote").hidden = !odd.length;
+  $("oddNote").innerHTML = odd.length ? `${plural(new Set(odd.map(o => o.id)).size, "trade")} in your broker's file ${new Set(odd.map(o => o.id)).size === 1 ? "has a time" : "have times"} after the 15:30 close: ${odd.map(o => `<button class="linkbtn" data-trade="${o.id}">${esc(o.name)}, ${o.when} ${fmtTime(o.time)} on ${fmtDate(o.time)}</button>`).join(", ")}. Worth checking against your contract notes.` : "";
+  $("filterNote").innerHTML = `<span><b>${plural(list.length, "trade")}</b>${f.ids ? ` from “${esc(f.idsTitle)}”` : ""}</span>` + (list.length ? `<span>Net <b class="${cls(net)}">${inr(net)}</b></span><span>Won <b>${Math.round(100 * wins / list.length)}%</b></span>` : "");
+  $("clearFilter").hidden = !(f.ids || f.text || f.result || f.flag || f.month || f.mood || f.setup);
+  const rk = report.risk || {};
+  $("filterNote").insertAdjacentHTML("beforeend", `<span>${rk.with_setup || 0} of ${rk.trades || 0} ${(rk.with_setup || 0) === 1 ? "has" : "have"} a setup · ${rk.with_stop || 0} ${(rk.with_stop || 0) === 1 ? "has" : "have"} a stop</span>`);
+  [...picked].forEach(k => { if (!report.trades.some(t => t.note_key === k)) picked.delete(k); });
+  $("bulkBar").hidden = !picked.size; $("bulkCount").textContent = `${plural(picked.size, "trade")} selected`;
+  const th = (key, label, c = "") => `<th class="${c}" aria-sort="${sort.key === key ? (sort.dir > 0 ? "ascending" : "descending") : "none"}"><button data-sort="${key}">${label}${sort.key === key ? (sort.dir > 0 ? " ↑" : " ↓") : ""}</button></th>`;
+  $("tradeTable").innerHTML = !list.length ? `<tbody><tr><td class="empty" style="grid-column:1/-1">No trades match. Try clearing a filter.</td></tr></tbody>` :
+    `<thead><tr><th class="c-pick"><input type="checkbox" class="pick" id="pickAll" aria-label="Select all trades shown" ${list.length && list.every(t => picked.has(t.note_key)) ? "checked" : ""}></th>${th("entry", "Date")}${th("name", "Instrument")}${th("qty", "Qty", "num")}<th class="num">In and out</th>${th("held", "Held")}${th("pnl", "Net P&amp;L", "num")}<th>Mood and habits</th></tr></thead><tbody>` +
+    list.map(t => `<tr class="click" data-trade="${t.id}"><td class="c-pick"><input type="checkbox" class="pick" data-pick="${esc(t.note_key)}" aria-label="Select ${esc(t.name)}" ${picked.has(t.note_key) ? "checked" : ""}></td><td class="c-date">${fmtDate(t.entry)}${t.time_known ? ` <span class="s">${fmtTime(t.entry)}</span>` : ""}</td>
+      <td class="c-name"><button class="linkbtn">${esc(t.name)}</button>${t.note ? `<svg class="noteicon" role="img" aria-label="Has a note"><title>${esc(t.note.slice(0, 120))}</title><use href="#i-note"/></svg>` : ""}</td><td class="num c-qty">${t.qty}</td><td class="num c-px">${price(t.avg_entry)} → ${price(t.avg_exit)}</td>
+      <td class="c-held">${held(t)}</td><td class="num c-pnl ${cls(t.pnl)}"><b>${inr(t.pnl)}</b>${t.plan && (report.settings.include_late_stops || !t.plan.late) ? `<br><span class="s">${fmtR(t.plan.r)}</span>` : ""}</td><td class="c-flags"><span class="badges">${t.setup ? `<span class="badge">${esc(t.setup)}</span>` : ""}${moodTag(t)}${flags(t)}</span></td></tr>`).join("") + `</tbody>`;
+}
+function renderTradeTables(r) {
+  const none = t => `<tbody><tr><td class="empty">${t}</td></tr></tbody>`;
+  $("breaks").innerHTML = r.rule_breaks.length ? `<thead><tr><th>Date</th><th>Rule</th><th>What happened</th></tr></thead><tbody>` + r.rule_breaks.slice().reverse().map(b => `<tr class="click" data-day="${b.date}"><td><button class="linkbtn">${fmtDate(b.date)}</button></td><td>${esc(b.rule)}</td><td class="wrap">${esc(b.detail)}</td></tr>`).join("") + `</tbody>` : none("No rule breaks in this data.");
+  $("days").innerHTML = r.days.length ? `<thead><tr><th>Date</th><th class="num">Trades</th><th class="num">Net P&amp;L</th><th class="num">Win rate</th><th class="num">Lowest point</th><th>Rules</th></tr></thead><tbody>` + r.days.slice().reverse().map(d => `<tr class="click" data-day="${d.date}"><td><button class="linkbtn">${fmtDate(d.date)}</button></td><td class="num">${d.trades_taken}</td><td class="num ${cls(d.pnl)}"><b>${inr(d.pnl)}</b></td><td class="num">${pct(d.win_rate)}</td><td class="num">${inr(d.worst_point)}</td><td><span class="badges">${dayFlags(d)}</span></td></tr>`).join("") + `</tbody>` : none("No trading days in this data.");
+  const op = r.open_positions;
+  $("openSec").hidden = !op.length; $("noPositions").hidden = !!op.length;
+  $("open").innerHTML = `<thead><tr><th>Instrument</th><th>Side</th><th class="num">Qty</th><th class="num">Avg price</th><th>Since</th><th>Note</th></tr></thead><tbody>` + op.map(p => `<tr><td>${esc(p.name)}</td><td>${p.direction === "LONG" ? "Bought" : "Sold"}</td><td class="num">${p.qty}</td><td class="num">${price(p.avg_price)}</td><td>${fmtDate(p.since)}</td><td class="wrap">${esc(p.note)}</td></tr>`).join("") + `</tbody>`;
+}
+const dayFlags = d => d.clean && !d.hit_loss_limit ? "Kept" : (d.broke_max_trades ? '<span class="badge flag">Over trade limit</span>' : "") + (d.hit_loss_limit ? '<span class="badge flag">Hit loss limit</span>' : "") + (!d.clean && !d.broke_max_trades && !d.hit_loss_limit ? '<span class="badge flag">Broke a rule</span>' : "");
+
+/* ---------- Side panel: one day, or one trade ---------- */
+const closeBtn = `<button class="btn ghost icon-only" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>`;
+const tradeList = list => `<div class="list">${list.map(t => `<button data-trade="${t.id}"><span><span class="n">${esc(t.name)}</span><span class="note">${t.time_known ? fmtTime(t.entry) + ", " : ""}${held(t)}</span>${t.flags.length || t.mood ? `<span class="badges" style="margin-top:4px">${moodTag(t)}${flags(t)}</span>` : ""}</span><span class="amt ${cls(t.pnl)}">${inr(t.pnl)}</span></button>`).join("")}</div>`;
+// "Brokerage ₹1,863 · STT ₹1,056 · ..." with the small items grouped, so the line stays short.
+function chargeLine(detail) {
+  const L = (report && report.charge_labels) || {}, items = Object.entries(detail || {});
+  if (!items.length || (items.length === 1 && items[0][0] === "estimate")) return "";
+  const big = items.filter(([k, v]) => ["brokerage", "stt", "transaction", "gst"].includes(k));
+  const rest = items.filter(([k]) => !["brokerage", "stt", "transaction", "gst"].includes(k)).reduce((a, [, v]) => a + v, 0);
+  return big.map(([k, v]) => `${k === "transaction" ? "Exchange" : L[k] || k} ${inr(v, false, "₹")}`).concat(Math.round(rest) ? [`Other ${inr(rest, false)}`] : []).join(" · ");
+}
+const chargeRows = detail => Object.entries(detail || {}).map(([k, v]) => [`<span style="padding-left:14px">${esc((report.charge_labels || {})[k] || k)}</span>`, `<span class="note">${inr(v, false).replace(/^₹0$/, "₹" + v.toFixed(2))}</span>`]);
+const facts = rows => `<div class="facts tnum">${rows.map(([k, v, c]) => `<div><span>${k}</span><b class="${c || ""}">${v}</b></div>`).join("")}</div>`;
+const onDay = date => report.trades.filter(t => t.in_date === date || t.out_date === date).sort((a, b) => a.entry < b.entry ? -1 : a.entry > b.entry ? 1 : a.id - b.id);
+function openPanel(html) {
+  const p = $("panel"), keep = p.open && p.dataset.reopen === "1" ? p.scrollTop : 0;
+  if (noteDirty) saveNote(true); noteDirty = false; p.innerHTML = html; p.scrollTop = keep; p.dataset.reopen = ""; if (!p.open) p.showModal();
+  const pf = $("planForm"); if (!pf) return;
+  const id = +pf.dataset.id, key = pf.dataset.key;
+  const after = r => { if (r) { render(r); $("panel").dataset.reopen = "1"; openTrade(id); } };
+  $("tSetup").value = (report.trades.find(t => t.id === id) || {}).setup || "";
+  $("tSetup").onchange = async e => { const r = await post("/api/tags/setup", { keys: [key], setup: e.target.value || null }); after(r); if (r) toast(e.target.value ? `Tagged ${e.target.value}.` : "Setup cleared."); };
+  pf.onsubmit = async e => { e.preventDefault(); const r = await post("/api/tags/stop", { key, stop: $("tStop").value || null }); after(r); if (r) toast($("tStop") && $("tStop").value ? "Stop saved." : "Stop cleared."); };
+  const c = $("tStopClear"); if (c) c.onclick = async () => { const r = await post("/api/tags/stop", { key, stop: null }); after(r); if (r) toast("Stop cleared."); };
+}
+function openDay(date) {
+  const d = report.days.find(x => x.date === date); if (!d) return;
+  const breaks = report.rule_breaks.filter(b => b.date === date), list = onDay(date);
+  openPanel(`<div class="dlg-head"><h2>${fmtLong(date)}</h2>${closeBtn}</div><div class="amount-l ${cls(d.pnl)}">${inr(d.pnl)}</div>
+    ${facts([["Before charges", inr(d.gross)], ["Charges", inr(d.charges, false)], ...chargeRows(d.charges_detail), ["Trades taken", d.trades_taken], ["Win rate", pct(d.win_rate)], ["Lowest point of the day", inr(d.worst_point)]])}
+    ${breaks.length ? `<div class="msg" style="background:var(--flag-soft);color:var(--flag-ink)">${breaks.map(b => `<p><b>${esc(b.rule)}.</b> ${esc(b.detail)}</p>`).join("")}</div>` : d.clean ? `<div class="msg ok">You kept every rule this day.</div>` : `<div class="msg" style="background:var(--flag-soft);color:var(--flag-ink)">A trade this day broke one of your rules.</div>`}
+    <h3>Trades</h3>${tradeList(list)}`);
+}
+function planBox(t) {
+  const p = t.plan, side = t.direction === "LONG" ? `You bought at ${price(t.avg_entry)}, so the stop must be below that.` : `You sold at ${price(t.avg_entry)}, so the stop must be above that.`;
+  const known = (report.settings.setups || []).includes(t.setup) || !t.setup;
+  let info = `<p class="note mt-1">No stop yet.</p>`;
+  if (p) {
+    const when = p.kind === "default" ? `<span class="badge">Default stop</span> from your default saved before this trade.`
+      : p.late ? `<span class="badge flag">Added later</span> entered ${fmtDate(p.entered)} ${fmtTime(p.entered.replace("T", " "))}, after the exit. Left out of the headline risk numbers unless you include them in Settings.`
+      : `Entered ${fmtDate(p.entered)} ${fmtTime(p.entered.replace("T", " "))}, before the exit.`;
+    info = `<p class="note mt-1">${when}</p>${facts([["Stop", price(p.stop)], ["Planned risk", inr(p.risk, false)], ["Result", fmtR(p.r), cls(p.r)]].concat(p.beyond_stop ? [["Loss beyond the stop", "Yes", "neg"]] : []))}`;
+  }
+  return `<form class="notebox" id="planForm" data-key="${esc(t.note_key)}" data-id="${t.id}">
+    <h3>Plan</h3>
+    <div class="plan-row">
+      <label>Setup<select class="field" id="tSetup">${!known ? `<option value="${esc(t.setup)}">${esc(t.setup)} (removed from list)</option>` : ""}<option value="">No setup</option>${setupOptions("")}</select></label>
+      <label>Planned stop<span class="unit">₹ <input type="number" step="any" min="0" id="tStop" value="${p && p.kind === "manual" ? p.stop : ""}" placeholder="${p && p.kind === "default" ? p.stop : "Price"}"></span></label>
+      <button class="btn">Save stop</button>${p && p.kind === "manual" ? `<button type="button" class="btn ghost" id="tStopClear">Clear</button>` : ""}
+    </div>
+    <p class="note mt-1">${side}</p>${info}</form>`;
+}
+function openTrade(id) {
+  const t = report.trades.find(x => x.id === id); if (!t) return;
+  const others = onDay(t.in_date).filter(x => x.id !== id), when = s => fmtDate(s) + (t.time_known ? ", " + fmtTime(s) : "");
+  openPanel(`<div class="dlg-head"><div><h2>${esc(t.name)}</h2><p class="note">${t.direction === "LONG" ? "Bought, then sold" : "Sold, then bought back"}, ${t.qty} qty</p></div>${closeBtn}</div>
+    <div class="amount-l ${cls(t.pnl)}">${inr(t.pnl)}</div>${t.flags.length ? `<div class="badges" style="margin-top:8px">${flags(t)}</div>` : ""}
+    <form class="notebox" id="noteForm" data-key="${esc(t.note_key)}" data-id="${t.id}">
+      <h3>How were you feeling?</h3>
+      <div class="moods" role="group" aria-label="Mood">${Object.entries(report.moods || {}).map(([k, v]) => `<button type="button" data-mood="${k}" aria-pressed="${t.mood === k}">${esc(v)}</button>`).join("")}</div>
+      <label for="noteText" class="note">Note: why you took it, what happened</label>
+      <textarea class="field" id="noteText" maxlength="2000" placeholder="e.g. Entered on a breakout, exited early because I was nervous">${esc(t.note || "")}</textarea>
+      <div class="note-foot"><button class="btn" id="noteSave">Save note</button><span class="note" id="noteState" aria-live="polite">Saved in this browser only.</span></div>
+    </form>
+    ${planBox(t)}
+    ${facts([["In", `${price(t.avg_entry)}<br><span class="note">${when(t.entry)}</span>`], ["Out", t.expired ? "Expired worthless" : `${price(t.avg_exit)}<br><span class="note">${when(t.exit)}</span>`], ["Held for", held(t)], ["Before charges", inr(t.gross)], ["Charges", inr(t.charges, false)], ...chargeRows(t.charges_detail)])}
+    ${oddTime(t).map(o => `<div class="msg" style="background:var(--flag-soft);color:var(--flag-ink)">Your broker's file records the ${o.when} at <b>${fmtTime(o.time)}</b>, after the 15:30 close. The app shows it exactly as the file has it. Check it against your contract note for ${fmtDate(o.time)}.</div>`).join("")}
+    <h3>When you took it</h3>${facts([["Trade of the day", `Number ${t.nth}`]].concat(t.time_known ? [["Day's booked P&L before it", inr(t.day_pnl_before), cls(t.day_pnl_before)]] : [], t.revenge_gap_min !== null && t.revenge_gap_min !== undefined ? [["Time since your last loss", `${Math.round(t.revenge_gap_min)} min`]] : []))}
+    ${others.length ? `<h3>Other trades that day</h3>${tradeList(others)}` : `<p class="note">Your only trade that day.</p>`}`);
+}
+
+/* ---------- Settings ---------- */
+const setVal = (id, v) => { const el = $(id); el.type === "checkbox" ? el.checked = !!v : el.value = v; };
+function renderSettings(r) {
+  const s = r.settings;
+  $("setupChips").innerHTML = (s.setups || []).map(x => `<span>${esc(x)}<button type="button" data-del-setup="${esc(x)}" aria-label="Remove ${esc(x)}"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></span>`).join("");
+  setVal("defStop", s.default_stop_pct ?? ""); setVal("lateStops", s.include_late_stops);
+  const h = (s.default_stop_history || []).slice(-1)[0];
+  $("stopWhy").textContent = "A % of the entry premium. It applies only to trades entered after you save it, is labelled \"Default stop\", and you can override it on any trade. Leave empty to switch it off." + (h ? (h.pct ? ` Now ${h.pct}%, since ${fmtDate(h.from)} ${fmtTime(h.from.replace("T", " "))}.` : ` Off since ${fmtDate(h.from)}.`) : "");
+  document.querySelectorAll("[data-rate]").forEach(i => i.value = (s.charge_rates || {})[i.dataset.rate] ?? "");
+  setVal("maxTrades", s.max_trades_per_day); setVal("lossLimit", s.daily_loss_limit); setVal("window", s.revenge_window_minutes); setVal("noExpiry", s.no_expiry);
+}
+const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
+
+/* ---------- Your files ---------- */
+function renderFiles(r) {
+  const files = r.files || { tradebook: [], ledger: [] }, y = { day: "numeric", month: "short", year: "numeric" };
+  const row = (f, count) => `<div class="file"><span><b>${esc(f.name)}</b><br><span class="note">${f.first === f.last ? fmt(f.first, y) : `${fmt(f.first, { day: "numeric", month: "short" })} to ${fmt(f.last, y)}`} · ${count(f.count)} · added ${fmtDate(f.added)}</span></span><button class="btn ghost" data-remove-file="${esc(f.id)}" data-name="${esc(f.name)}">Remove</button></div>`;
+  $("tbList").innerHTML = files.tradebook.length ? files.tradebook.map(f => row(f, n => n === 1 ? "1 buy or sell" : `${n} buys and sells`)).join("") : `<p class="note empty">None yet. Until you add one, the app shows made-up sample trades.</p>`;
+  $("ledList").innerHTML = files.ledger.map(f => row(f, n => plural(n, "trading day"))).join("");
+  $("ledgerText").textContent = files.ledger.length ? "For each day, the most recently added ledger is used." : "Optional. Your broker's financial ledger gives the exact charges for each day; otherwise they're estimated.";
+}
+async function removeFile(id, name) {
+  if (!confirm(`Remove “${name}” from your journal?\n\nIts trades leave your history unless another file has them. Your notes are kept. The original file on your device isn't touched.`)) return;
+  const r = await post("/api/files/remove", { id });
+  if (r) { filter = blank(); render(r); $("impMsg").className = "msg ok"; $("impMsg").hidden = false; $("impMsg").textContent = `Removed “${name}”.`; }
+}
+
+/* ---------- Actions ---------- */
+$("rulesForm").onsubmit = async e => {
+  e.preventDefault();
+  const r = await post("/api/settings", { max_trades_per_day: $("maxTrades").value, daily_loss_limit: $("lossLimit").value, revenge_window_minutes: $("window").value, no_expiry: $("noExpiry").checked });
+  if (r) { render(r); toast("Rules saved. Score and audit recalculated."); }
+};
+$("setupAddForm").onsubmit = async e => {
+  e.preventDefault(); const v = $("setupNew").value.trim(); if (!v) return;
+  const r = await post("/api/settings", { setups: [...report.settings.setups, v] }); if (r) { $("setupNew").value = ""; render(r); toast(`Added ${v}.`); }
+};
+$("stopForm").onsubmit = async e => {
+  e.preventDefault();
+  const r = await post("/api/settings", { default_stop_pct: $("defStop").value === "" ? null : $("defStop").value, include_late_stops: $("lateStops").checked });
+  if (r) { render(r); toast(r.settings.default_stop_pct ? `Default stop ${r.settings.default_stop_pct}% saved. It applies to trades entered from now on.` : "Saved. No default stop."); }
+};
+$("lateStops").onchange = async e => { const r = await post("/api/settings", { include_late_stops: e.target.checked }); if (r) { render(r); toast(e.target.checked ? "Stops added later now count in the risk numbers." : "Stops added later are left out again."); } };
+$("bulkApply").onclick = async () => {
+  const setup = $("bulkSetup").value || null, n = picked.size;
+  const r = await post("/api/tags/setup", { keys: [...picked], setup }); if (r) { picked.clear(); render(r); toast(setup ? `${plural(n, "trade")} tagged ${setup}.` : `Setup cleared on ${plural(n, "trade")}.`); }
+};
+$("bulkClear").onclick = () => { picked.clear(); renderTrades(); };
+$("simForm").addEventListener("input", runSim); $("simForm").addEventListener("change", runSim);
+$("simForm").onsubmit = e => e.preventDefault();
+$("simMine").onclick = () => { const s = report.settings; setSimRules({ trade_limit: s.max_trades_per_day || undefined, daily_stop: s.daily_loss_limit || undefined, cool_off: s.revenge_window_minutes || undefined, no_expiry: s.no_expiry }); };
+$("simClear").onclick = () => setSimRules({});
+$("commitForm").onsubmit = async e => {
+  e.preventDefault();
+  const params = {}; document.querySelectorAll("#cParams [data-cp]").forEach(i => params[i.dataset.cp] = i.value);
+  const r = await post("/api/commitment/create", { kind: $("cKind").value, params, week: commitWeek });
+  if (r) { render(r); toast("Commitment saved. It counts trades entered from now on."); }
+};
+$("cCancel").onclick = () => renderCommitment(report);
+$("ratesForm").onsubmit = async e => {
+  e.preventDefault();
+  const rates = {}; document.querySelectorAll("[data-rate]").forEach(i => rates[i.dataset.rate] = i.value);
+  const r = await post("/api/settings", { charge_rates: rates });
+  if (r) { render(r); toast("Charges saved. Days without a ledger are recalculated."); }
+};
+document.querySelectorAll("#sourceSeg button").forEach(b => b.onclick = async () => { const r = await post("/api/settings", { data_source: b.dataset.src }); if (r) { filter = blank(); render(r); } });
+document.querySelectorAll("#chartSeg button").forEach(b => b.onclick = () => { chartView = b.dataset.view; document.querySelectorAll("#chartSeg button").forEach(x => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); }); renderChart(true); });
+$("calPrev").onclick = () => shiftMonth(-1); $("calNext").onclick = () => shiftMonth(1);
+
+const sendFile = (path, f) => f.arrayBuffer().then(b => api(path, b, f.name));
+// Several files are added one after another; the message lists what each one did.
+async function addFiles(list, path) {
+  const box = $("impMsg"), lines = [];
+  let last = null;
+  for (const f of list) {
+    box.className = "msg ok"; box.hidden = false; box.textContent = `Adding ${f.name}…`;
+    const r = await sendFile(path, f);
+    if (!r) { if (!$("importDlg").open) $("importDlg").showModal(); box.className = "msg err"; box.hidden = false; box.textContent = `${f.name}: ${$("error").textContent}`; $("error").hidden = true; return; }
+    last = r; const u = r.upload_result;
+    lines.push((list.length > 1 ? `${f.name}: ` : "") + u.message);
+  }
+  if (!last) return;
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear this data
+  filter = blank(); render(last);
+  box.hidden = false; box.textContent = lines.join(" ");
+  toast(lines[lines.length - 1]);
+}
+/* ---------- Backup, restore, erase ---------- */
+$("backupBtn").onclick = async () => {
+  const b = await post("/api/backup"); if (!b) return;
+  const a = document.createElement("a"), url = URL.createObjectURL(new Blob([JSON.stringify(b)], { type: "application/json" }));
+  a.href = url; a.download = `trademirror-backup-${iso(new Date())}.json`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  toast("Backup downloaded. Keep it somewhere private.");
+};
+$("restoreBtn").onclick = () => $("restoreInput").click();
+$("restoreInput").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  if (!confirm(`Restore “${f.name}”?\n\nEverything saved in this browser now is replaced by the backup.`)) return;
+  const r = await api("/api/restore", await f.arrayBuffer()); if (r) { filter = blank(); render(r); toast("Backup restored."); }
+};
+$("eraseBtn").onclick = async () => {
+  if (!confirm("Erase everything?\n\nYour trades, ledgers, notes and settings are deleted from this browser. This can't be undone unless you have a backup.")) return;
+  const r = await post("/api/erase"); if (r) { filter = blank(); render(r); toast("Everything was erased."); }
+};
+$("importBtn").onclick = () => { $("impMsg").hidden = true; $("importDlg").showModal(); };
+$("drop").onclick = () => $("fileInput").click();
+$("fileInput").onchange = async e => { const fs = [...e.target.files]; e.target.value = ""; await addFiles(fs, "/api/upload"); };
+["dragover", "dragleave", "drop"].forEach(n => $("importDlg").addEventListener(n, e => { e.preventDefault(); $("drop").classList.toggle("over", n === "dragover"); if (n === "drop") addFiles([...e.dataTransfer.files], "/api/upload"); }));
+$("ledgerBtn").onclick = () => $("ledgerInput").click();
+$("ledgerInput").onchange = async e => { const fs = [...e.target.files]; e.target.value = ""; await addFiles(fs, "/api/upload-ledger"); };
+
+const setFilter = (k, v) => { filter[k] = v; renderTrades(); };
+$("fText").oninput = e => setFilter("text", e.target.value); $("fResult").onchange = e => setFilter("result", e.target.value);
+$("fFlag").onchange = e => setFilter("flag", e.target.value); $("fMonth").onchange = e => setFilter("month", e.target.value);
+$("fMood").onchange = e => setFilter("mood", e.target.value);
+$("fSetup").onchange = e => setFilter("setup", e.target.value);
+$("clearFilter").onclick = () => { filter = blank(); renderTradeFilters(); renderTrades(); };
+const showTrades = f => { filter = { ...blank(), ...f }; renderTradeFilters(); renderTrades(); go("allTrades"); };
+
+// One click handler for everything that is redrawn: days, weeks, trades, habit and audit buttons.
+document.addEventListener("click", async e => {
+  if (e.target.matches(".pick")) {   // selecting trades for bulk tagging never opens the trade
+    e.stopPropagation();
+    if (e.target.id === "pickAll") document.querySelectorAll("#tradeTable [data-pick]").forEach(c => { c.checked = e.target.checked; e.target.checked ? picked.add(c.dataset.pick) : picked.delete(c.dataset.pick); });
+    else e.target.checked ? picked.add(e.target.dataset.pick) : picked.delete(e.target.dataset.pick);
+    $("bulkBar").hidden = !picked.size; $("bulkCount").textContent = `${plural(picked.size, "trade")} selected`;
+    return;
+  }
+  const sAct = e.target.closest("[data-sim-load],[data-sim-del]");
+  if (sAct) {
+    const sc = (report.scenarios || []).find(x => x.id === (sAct.dataset.simLoad || sAct.dataset.simDel));
+    if (sAct.dataset.simLoad && sc) { setSimRules(sc.rules); toast(`Loaded “${sc.name}”.`); }
+    else if (sc && confirm(`Delete the scenario “${sc.name}”?`)) { const r = await post("/api/scenario/delete", { id: sc.id }); if (r) { render(r); toast("Scenario deleted."); } }
+    return;
+  }
+  const wk = e.target.closest("[data-week-pick]");
+  if (wk && !wk.disabled) { commitWeek = wk.dataset.weekPick; document.querySelectorAll("[data-week-pick]").forEach(b => { b.classList.toggle("on", b === wk); b.setAttribute("aria-pressed", b === wk); }); return; }
+  const cAct = e.target.closest("[data-commit-drop],[data-commit-repeat],[data-commit-change],[data-commit-from]");
+  if (cAct) {
+    const d = cAct.dataset;
+    if (d.commitDrop) { if (!confirm("Drop this commitment? It stays in your history, marked as dropped.")) return; const r = await post("/api/commitment/drop", { id: d.commitDrop }); if (r) { render(r); toast("Commitment dropped."); } }
+    else if (d.commitRepeat) { const r = await post("/api/commitment/repeat", { id: d.commitRepeat }); if (r) { render(r); toast("Repeated for the next trading week."); } }
+    else if (d.commitChange) { const old = report.commitments.review; showCommitForm(old.kind, old.params, "", true); }
+    else if (d.commitFrom) {
+      const m = commitPrefill[+d.commitFrom];
+      if (report.commitments.active) { toast("You already have a commitment. Drop it on the Overview first."); go("commitSec"); return; }
+      go("commitSec"); showCommitForm(m.kind, m.params, m.note, true);
+    }
+    return;
+  }
+  const del = e.target.closest("[data-del-setup]");
+  if (del) {
+    const name = del.dataset.delSetup, inUse = report.trades.filter(t => t.setup === name).length;
+    if (inUse && !confirm(`Remove “${name}” from your list?\n\n${plural(inUse, "trade")} tagged ${name} keep their tag; you just can't pick it for new trades.`)) return;
+    const r = await post("/api/settings", { setups: report.settings.setups.filter(x => x !== name) }); if (r) { render(r); toast(`Removed ${name} from your list.`); }
+    return;
+  }
+  const el = e.target.closest("[data-close],[data-trade],[data-day],[data-week],[data-sort],[data-pattern],[data-auditlist],[data-action],[data-go],[data-theme-set],[data-mood],[data-group],[data-go-trades],[data-remove-file]");
+  if (e.target.matches("dialog")) { const b = e.target.getBoundingClientRect(); if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) e.target.close(); }
+  if (!el) return;
+  const d = el.dataset;
+  if ("close" in d) el.closest("dialog").close();
+  else if (d.mood) {
+    const on = el.getAttribute("aria-pressed") !== "true";
+    el.parentNode.querySelectorAll("[data-mood]").forEach(b => b.setAttribute("aria-pressed", b === el && on));
+    noteDirty = true; $("noteState").textContent = "Not saved yet";
+  }
+  else if (d.group) { const g = groupLists[d.group]; showTrades({ ids: new Set(g.ids), idsTitle: g.title }); }
+  else if (d.goTrades) showTrades({ mood: d.goTrades });
+  else if (d.removeFile) removeFile(d.removeFile, d.name);
+  else if (d.trade) openTrade(+d.trade);
+  else if (d.day) openDay(d.day);
+  else if (d.week) { week = d.week; renderCalendar(); document.querySelector(`[data-week="${week}"]`).focus(); }
+  else if (d.sort) { sort = { key: d.sort, dir: sort.key === d.sort ? -sort.dir : d.sort === "name" ? 1 : -1 }; renderTrades(); document.querySelector(`[data-sort="${d.sort}"]`).focus(); }
+  else if (d.pattern) showTrades({ flag: d.pattern });
+  else if (d.auditlist) { const a = report.audit[d.auditlist]; showTrades({ ids: new Set(a.trade_ids), idsTitle: a.name }); }
+  else if (d.go) go(d.go);
+  else if ("themeSet" in d) setTheme(d.themeSet);
+  else if (d.action) {
+    const a = report.audit[d.action].action; el.disabled = true;
+    const r = await post("/api/settings", a.settings); el.disabled = false;
+    if (r) { render(r); toast(a.settings.no_expiry ? "Rule turned on: no expiry-day trades. Score and audit recalculated." : `Trade limit is now ${a.settings.max_trades_per_day} a day. Score and audit recalculated.`); }
+  }
+});
+
+function setTheme(t) {
+  t = ["auto", "light", "dark"].includes(t) ? t : "dark";
+  if (t === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  try { localStorage.setItem("tj-theme", t); } catch (e) {}
+  document.querySelectorAll("#themeSeg button").forEach(b => { const o = b.dataset.themeSet === t; b.classList.toggle("on", o); b.setAttribute("aria-pressed", o); });
+  if (report) renderChart(false);
+}
+let savedTheme = "dark"; try { savedTheme = localStorage.getItem("tj-theme") || "dark"; } catch (e) {}
+setTheme(savedTheme);
+
+/* ---------- Screens ----------
+   The address ends in a screen (#overview, #patterns, #trades, #settings) or a section inside one
+   (#audit, #rulesSec, #byDay...), which opens its screen and scrolls there. Back and forward work. */
+const SCREENS = { overview: "Overview", patterns: "Patterns", trades: "Trades", settings: "Settings" };
+function route() {
+  const target = location.hash.slice(1) || "overview", el = $(target), home = el && el.closest(".screen"), screen = home ? home.id : "overview";
+  Object.keys(SCREENS).forEach(id => $(id).hidden = id !== screen);
+  document.querySelectorAll(".nav a").forEach(a => a.dataset.tab === screen ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  $("pageTitle").textContent = SCREENS[screen]; document.title = `${SCREENS[screen]} · TradeMirror`;
+  if (screen === "trades") {
+    const view = el.classList.contains("sub-view") ? target : "allTrades";
+    document.querySelectorAll(".sub-view").forEach(v => v.hidden = v.id !== view);
+    document.querySelectorAll("#tradeSeg button").forEach(b => { const o = b.dataset.go === view; b.classList.toggle("on", o); b.setAttribute("aria-pressed", o); });
+  }
+  $("tip").style.display = "none"; if ($("panel").open) $("panel").close();
+  if (report && screen !== route.last) {   // opening a screen replays its numbers and chart
+    animateNumbers($(screen), true);
+    if (screen === "overview") { renderChart(true); setRing(report.discipline.score, true); }
+  }
+  route.last = screen;
+  const jump = () => !el || SCREENS[target] || screen === "trades" ? window.scrollTo(0, 0) : el.scrollIntoView({ block: "start" });
+  jump(); setTimeout(jump, 0); // again after the browser's own jump
+}
+function go(target) { if (location.hash === "#" + target) route(); else location.hash = target; }
+window.addEventListener("hashchange", route);
+new ResizeObserver(() => { if (report) renderChart(false); }).observe($("chart"));
+
+route();
+load().then(r => { if (r) route(); else $("range").textContent = ""; });

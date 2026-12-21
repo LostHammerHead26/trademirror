@@ -1,0 +1,58 @@
+/* Runs the Python calculations in the background, inside this browser.
+   Your data lives in the browser's own storage (IndexedDB) and is never sent anywhere. */
+const ENGINE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
+const MODULES = ["journal", "audit", "insights", "combos", "commitments", "risk", "simulator", "uploads", "web"];
+
+let py, handle;
+
+// Copy between the browser's storage and the folder Python sees. true = load, false = save.
+const sync = load => new Promise((ok, fail) => py.FS.syncfs(load, e => e ? fail(e) : ok()));
+
+async function start() {
+  const { loadPyodide } = await import(ENGINE + "pyodide.mjs");
+  py = await loadPyodide({ indexURL: ENGINE });
+  const get = async f => {
+    const r = await fetch(f);
+    if (!r.ok) throw new Error(`${f}: ${r.status}`);
+    return new Uint8Array(await r.arrayBuffer());
+  };
+  const files = [...MODULES.map(m => m + ".py"), "sample/sample_tradebook.csv"];
+  const data = await Promise.all(files.map(f => get("py/" + f)));
+  py.FS.mkdirTree("/app/sample");
+  py.FS.mkdirTree("/app/data");
+  files.forEach((f, i) => py.FS.writeFile("/app/" + f, data[i]));
+  py.FS.mount(py.FS.filesystems.IDBFS, {}, "/app/data");
+  py.runPython("import sys; sys.path.insert(0, '/app')");
+  handle = py.pyimport("web").handle;
+  // Everything is loaded: from here on this worker has no way to contact any server.
+  for (const k of ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "WebTransport"]) {
+    try { Object.defineProperty(self, k, { value: undefined, writable: false, configurable: false }); } catch (e) {}
+  }
+}
+
+const ready = start();
+ready.then(() => postMessage({ ready: true }), e => { console.error(e); postMessage({ failed: true }); });
+
+// One request at a time, even with the site open in two tabs, so saves can't overwrite each other.
+onmessage = ({ data: { id, path, body, name } }) => {
+  const run = async () => {
+    await sync(true);
+    const args = py.toPy(new Uint8Array(body || 0)), res = handle(path, args, name || "");
+    const [ok, text] = res.toJs();
+    res.destroy(); args.destroy();
+    if (path !== "/api/report" && path !== "/api/simulate" && path !== "/api/backup") {
+      try { await sync(false); }
+      catch (e) {
+        console.error(e);
+        return [false, JSON.stringify({ error: "Your browser couldn't save that. It may be out of space, or in private mode. Nothing was changed." })];
+      }
+    }
+    return [ok, text];
+  };
+  ready.then(() => navigator.locks.request("trademirror-data", run))
+    .then(([ok, text]) => postMessage({ id, ok, text }))
+    .catch(e => {
+      console.error(e);
+      postMessage({ id, ok: false, text: JSON.stringify({ error: "Something went wrong inside the app. Reload the page and try again. Your saved data hasn't been touched." }) });
+    });
+};

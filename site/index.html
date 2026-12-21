@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- This page may only run its own files, and may not contact any server. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="A private trade journal for F&amp;O traders. Add your broker's tradebook and see your habits, rules and results after charges. Your files never leave your browser.">
+<meta name="referrer" content="no-referrer">
+<title>TradeMirror</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect width='26' height='26' rx='7' fill='%230d1117'/%3E%3Cpath d='M6 17.5l4.500-5 3.500 3 6-7.500' fill='none' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E">
+<script src="theme.js"></script>
+<style>
+  /* ---------- Design tokens ---------- */
+  :root {
+    color-scheme: light;
+    --bg: #f3f4f7; --surface: #fff; --soft: #f0f2f5; --ink: #0d1117; --muted: #5b6573; --line: #e3e7ec; --grid: #eceff3;
+    --accent: #5b43f0; --accent-strong: #4a31e6; --accent-soft: #efecfe; --on-accent: #fff; --on-ink: #fff;
+    --pos: #0b7f57; --neg: #c43a32; --pos-soft: #e3f3ec; --neg-soft: #fbe9e7;
+    --flag: #b86a00; --flag-soft: #fdf1dc; --flag-ink: #875000;
+    --glow-pos: rgba(11, 127, 87, .10); --glow-neg: rgba(196, 58, 50, .09); --glow-accent: rgba(91, 67, 240, .08);
+    --shadow: 0 20px 60px rgba(13, 17, 23, .18); --lift: 0 12px 30px rgba(13, 17, 23, .09); --hi: none;
+    --seg-on: #fff;
+    --r: 18px; --r-s: 10px; --ease: cubic-bezier(.2, .8, .2, 1);
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #07090c; --surface: #0e1217; --soft: #161c23; --ink: #eef2f6; --muted: #8e9aa7; --line: #1d252e; --grid: #182028;
+    --accent: #a594ff; --accent-strong: #8b76ff; --accent-soft: rgba(165, 148, 255, .13); --on-accent: #0b0919; --on-ink: #07090c;
+    --pos: #3dbb8d; --neg: #f27d73; --pos-soft: rgba(61, 187, 141, .13); --neg-soft: rgba(242, 125, 115, .13);
+    --flag: #e2a23b; --flag-soft: rgba(226, 162, 59, .14); --flag-ink: #edbd6d;
+    --glow-pos: rgba(61, 187, 141, .20); --glow-neg: rgba(242, 125, 115, .18); --glow-accent: rgba(165, 148, 255, .16);
+    --shadow: 0 20px 60px rgba(0, 0, 0, .6); --lift: 0 12px 32px rgba(0, 0, 0, .45); --hi: inset 0 1px 0 rgba(255, 255, 255, .04);
+    --seg-on: #222a33;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #07090c; --surface: #0e1217; --soft: #161c23; --ink: #eef2f6; --muted: #8e9aa7; --line: #1d252e; --grid: #182028;
+      --accent: #a594ff; --accent-strong: #8b76ff; --accent-soft: rgba(165, 148, 255, .13); --on-accent: #0b0919; --on-ink: #07090c;
+      --pos: #3dbb8d; --neg: #f27d73; --pos-soft: rgba(61, 187, 141, .13); --neg-soft: rgba(242, 125, 115, .13);
+      --flag: #e2a23b; --flag-soft: rgba(226, 162, 59, .14); --flag-ink: #edbd6d;
+      --glow-pos: rgba(61, 187, 141, .20); --glow-neg: rgba(242, 125, 115, .18); --glow-accent: rgba(165, 148, 255, .16);
+      --shadow: 0 20px 60px rgba(0, 0, 0, .6); --lift: 0 12px 32px rgba(0, 0, 0, .45); --hi: inset 0 1px 0 rgba(255, 255, 255, .04);
+      --seg-on: #222a33;
+    }
+  }
+
+  /* ---------- Base ---------- */
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  h1, h2, h3, p, ul, ol { margin: 0; }
+  h1 { font-size: 30px; line-height: 1.15; font-weight: 720; letter-spacing: -.03em; }
+  h2 { font-size: 17px; line-height: 1.3; font-weight: 650; letter-spacing: -.01em; }
+  h3 { font-size: 15px; line-height: 1.35; font-weight: 620; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  a { color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .sub { color: var(--muted); max-width: 70ch; text-wrap: pretty; }
+  .note { color: var(--muted); font-size: 13px; }
+  .mt-1 { margin-top: 6px; }
+  .pos { color: var(--pos); } .neg { color: var(--neg); }
+  .tnum, table { font-variant-numeric: tabular-nums; }
+  code { background: var(--soft); padding: 1px 6px; border-radius: 5px; font-size: 12.5px; user-select: all; overflow-wrap: anywhere; }
+  .icon { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* ---------- Frame: side menu on desktop, bottom tabs on phones ---------- */
+  .frame { display: grid; grid-template-columns: 216px minmax(0, 1fr); max-width: 1440px; margin: 0 auto; }
+  .side { position: sticky; top: 0; height: 100vh; padding: 28px 12px 24px 20px; display: flex; flex-direction: column; }
+  .brand { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 680; letter-spacing: -.01em; padding: 0 10px 26px; }
+  .brand svg { width: 26px; height: 26px; }
+  .nav { display: grid; gap: 2px; }
+  .nav a { display: flex; align-items: center; gap: 11px; padding: 9px 10px; border-radius: var(--r-s); color: var(--muted); text-decoration: none; font-weight: 550; }
+  .nav a:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  .nav a { transition: background .2s, color .2s; }
+  .nav a[aria-current="page"] { color: var(--ink); background: var(--accent-soft); }
+  .nav a[aria-current="page"] .icon { color: var(--accent); }
+  .side-foot { margin-top: auto; padding: 0 10px; color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; }
+  .side-foot b { color: var(--ink); font-weight: 600; display: flex; align-items: center; gap: 7px; }
+  .side-foot .icon { width: 16px; height: 16px; }
+  main { padding: 28px 32px 56px 20px; min-width: 0; }
+  .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap; margin-bottom: 22px; }
+  .page-head .sub { margin-top: 3px; }
+  .data-ctl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  section { scroll-margin-top: 20px; }
+  .stack { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
+  .stack > .wide-gap { margin-top: 18px; }
+  .sec-head { margin-bottom: 14px; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px 20px; flex-wrap: wrap; }
+  .sec-head .sub { margin-top: 3px; }
+
+  /* ---------- Controls ---------- */
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; padding: 7px 16px; border-radius: 11px; border: 1px solid var(--accent-strong); background: var(--accent-strong); color: #fff; font-weight: 600; text-decoration: none; white-space: nowrap; transition: transform .15s var(--ease), background .2s, border-color .2s, opacity .2s; }
+  .btn:active { transform: scale(.97); }
+  .btn { max-width: 100%; }
+  .card .btn { white-space: normal; text-align: center; line-height: 1.3; }
+  .btn:hover { opacity: .88; }
+  .btn.ghost { background: var(--surface); color: var(--ink); border-color: var(--line); }
+  .btn.ghost:hover { opacity: 1; border-color: var(--muted); }
+  .btn.icon-only { width: 36px; padding: 0; }
+  .btn:disabled, .seg button:disabled { opacity: .4; cursor: not-allowed; }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .linkbtn { background: none; border: 0; padding: 0; color: var(--accent); font-weight: 560; text-decoration: none; text-align: left; }
+  .linkbtn:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .seg { display: inline-flex; background: color-mix(in srgb, var(--ink) 7%, transparent); border-radius: var(--r-s); padding: 3px; gap: 2px; max-width: 100%; overflow-x: auto; }
+  .seg button { border: 0; background: none; color: var(--muted); padding: 5px 12px; border-radius: 7px; font-weight: 550; white-space: nowrap; }
+  .seg button:not(:disabled):hover { color: var(--ink); }
+  .seg button { transition: background .2s, color .2s; }
+  .seg button.on { background: var(--seg-on); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
+  .field { min-height: 36px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--surface); padding: 6px 11px; }
+  select.field { padding-right: 8px; }
+  .unit { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--surface); padding: 0 11px; gap: 6px; color: var(--muted); }
+  .unit:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .unit input { border: 0; outline: 0; background: none; width: 70px; min-height: 36px; padding: 0; color: var(--ink); font-weight: 560; font-variant-numeric: tabular-nums; }
+  .switch { appearance: none; flex: none; width: 40px; height: 24px; margin: 0; border-radius: 99px; background: color-mix(in srgb, var(--ink) 24%, transparent); position: relative; cursor: pointer; transition: background .15s; }
+  .switch::after { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .switch:checked { background: var(--pos); }
+  .switch:checked::after { transform: translateX(16px); }
+
+  /* ---------- Surfaces and messages ---------- */
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 22px; min-width: 0; box-shadow: var(--hi); }
+  .two .card, .facts-grid .card, .stats, .ms { transition: transform .25s var(--ease), box-shadow .25s var(--ease), border-color .25s; }
+  @media (hover: hover) { .two .card:hover, .facts-grid .card:hover, .ms:hover { transform: translateY(-3px); box-shadow: var(--lift), var(--hi); } }
+  .badge { display: inline-flex; align-items: center; font-size: 12px; line-height: 1.4; font-weight: 580; padding: 2px 8px; border-radius: 6px; background: var(--soft); color: var(--muted); white-space: nowrap; }
+  .badge.good { background: var(--pos-soft); color: var(--pos); }
+  .badge.strong { background: var(--accent-soft); color: var(--accent); }
+  .badge.flag { background: var(--flag-soft); color: var(--flag-ink); }
+  .badges { display: flex; gap: 5px; flex-wrap: wrap; }
+  .msg { border-radius: var(--r); padding: 13px 18px; margin-bottom: 18px; }
+  .msg.err { background: var(--neg-soft); color: var(--neg); }
+  .msg.ok { background: var(--pos-soft); color: var(--pos); }
+  .coach { display: flex; gap: 14px; align-items: flex-start; background: var(--accent-soft); border-radius: var(--r); padding: 17px 22px; }
+  .coach .icon { color: var(--accent); margin-top: 1px; }
+  .coach p { max-width: 110ch; text-wrap: pretty; }
+  .coach .linkbtn { display: inline-block; margin-top: 4px; }
+  .empty { padding: 36px 20px; text-align: center; color: var(--muted); }
+  #toast { position: fixed; bottom: 28px; left: 50%; transform: translate(-50%, 24px) scale(.96); background: var(--ink); color: var(--on-ink); padding: 12px 18px 12px 34px; border-radius: 14px; opacity: 0; visibility: hidden; transition: opacity .25s, transform .35s var(--ease), visibility .25s; pointer-events: none; z-index: 40; width: max-content; max-width: min(90vw, 520px); font-weight: 520; box-shadow: var(--shadow); }
+  #toast::before { content: ""; position: absolute; left: 15px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: var(--accent-strong); }
+  #toast.show { opacity: 1; visibility: visible; transform: translate(-50%, 0) scale(1); }
+  #tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--on-ink); font-size: 12.5px; padding: 8px 11px; border-radius: 8px; display: none; z-index: 30; font-variant-numeric: tabular-nums; max-width: 240px; }
+
+  /* ---------- Overview ---------- */
+  .hero { display: grid; grid-template-columns: minmax(0, 1fr) 292px; gap: 18px; }
+  .hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; }
+  .hero > .card:first-child { position: relative; overflow: hidden; isolation: isolate; }
+  .hero > .card:first-child::before { content: ""; position: absolute; z-index: -1; width: 560px; height: 420px; left: -140px; top: -220px; border-radius: 50%;
+    background: radial-gradient(closest-side, var(--glow, var(--glow-accent)), transparent); animation: drift 16s ease-in-out infinite alternate; }
+  .hero > .card.up { --glow: var(--glow-pos); } .hero > .card.down { --glow: var(--glow-neg); }
+  @keyframes drift { to { transform: translate(90px, 40px) scale(1.12); } }
+  .hero-num { font-size: clamp(44px, 6vw, 68px); line-height: 1.04; font-weight: 720; letter-spacing: -.045em; margin: 4px 0 6px; }
+  .chart { height: 250px; margin-top: 16px; position: relative; }
+  .chart svg { display: block; width: 100%; height: 100%; overflow: visible; touch-action: pan-y; cursor: pointer; }
+  .chart text { font-size: 11.5px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+  .chart .endlab { fill: var(--ink); font-weight: 620; }
+  .key { display: flex; gap: 6px 16px; flex-wrap: wrap; margin-top: 10px; color: var(--muted); font-size: 12.5px; }
+  .key span { display: inline-flex; align-items: center; gap: 6px; }
+  .key i { width: 9px; height: 9px; border-radius: 50%; background: var(--flag); }
+  .plan { display: flex; flex-direction: column; }
+  .ring-row { display: flex; align-items: center; gap: 18px; margin-top: 14px; }
+  .ring { width: 104px; height: 104px; flex: none; position: relative; }
+  .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ring circle { fill: none; stroke-width: 9; }
+  .ring .track { stroke: var(--accent-soft); }
+  .ring .val { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 1.3s var(--ease); }
+  .ring .num { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
+  .ring .num b { font-size: 32px; font-weight: 720; letter-spacing: -.04em; line-height: 1; }
+  .ring .num span { font-size: 11px; color: var(--muted); }
+  .level b { display: block; font-size: 19px; font-weight: 700; letter-spacing: -.02em; }
+  .ladder { display: flex; gap: 4px; margin: 8px 0 6px; }
+  .ladder i { flex: 1; height: 5px; border-radius: 99px; background: var(--accent-soft); }
+  .ladder i.on { background: var(--accent); }
+  .streak { display: inline-flex; align-items: center; gap: 7px; margin-top: 16px; padding: 6px 12px 6px 9px; border-radius: 99px; background: var(--accent-soft); font-weight: 600; font-size: 13px; width: max-content; }
+  .streak svg { width: 16px; height: 16px; color: var(--accent); }
+  .dayboxes { display: grid; grid-template-columns: repeat(10, 1fr); gap: 5px; margin: 18px 0 9px; }
+  .dayboxes button { aspect-ratio: 1; border: 0; padding: 0; border-radius: 5px; background: color-mix(in srgb, var(--pos) 72%, var(--surface)); }
+  .dayboxes button.broke { background: transparent; box-shadow: inset 0 0 0 2.5px var(--flag); }
+  .dayboxes button:hover { opacity: .75; }
+  .facts { display: grid; gap: 9px; margin: 16px 0; padding-top: 15px; border-top: 1px solid var(--line); }
+  .facts div { display: flex; justify-content: space-between; gap: 12px; }
+  .facts dt, .facts span { color: var(--muted); }
+  .facts b { font-weight: 600; text-align: right; white-space: nowrap; }
+  .plan .linkbtn { margin-top: auto; }
+  .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 0; }
+  .stats > div { padding: 18px 22px; border-left: 1px solid var(--line); }
+  .stats > div:first-child { border-left: 0; }
+  .stats .v { font-size: 22px; font-weight: 650; letter-spacing: -.02em; margin: 1px 0; white-space: nowrap; }
+  .calwrap { display: grid; grid-template-columns: minmax(0, 1fr) 292px; gap: 18px; align-items: start; }
+  .cal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  .cal-head .btns { gap: 6px; }
+  .cal { display: grid; gap: 6px; font-variant-numeric: tabular-nums; }
+  .cal .dow { color: var(--muted); font-size: 12.5px; padding: 0 3px 2px; }
+  .cell { min-height: 74px; border-radius: 9px; border: 0; background: var(--soft); padding: 8px 10px; text-align: left; display: flex; flex-direction: column; min-width: 0; position: relative; }
+  .cell.none { background: none; box-shadow: inset 0 0 0 1px var(--grid); color: var(--muted); }
+  .cell .d { font-size: 12px; color: var(--muted); }
+  .cell .a { margin-top: auto; font-weight: 640; font-size: 14px; white-space: nowrap; }
+  .cell .t { font-size: 12px; color: var(--muted); }
+  .cell .brk { position: absolute; right: 10px; top: 12px; width: 9px; height: 9px; border-radius: 50%; background: var(--flag); }
+  button.cell:hover { box-shadow: inset 0 0 0 1.5px var(--muted); }
+  .cell.out .d { opacity: .6; }
+  .cell.week { background: none; }
+  .cell.week[aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px var(--ink); }
+  .weeknotes ul { padding-left: 17px; margin: 12px 0 0; display: grid; gap: 8px; }
+  .weeknotes .amount { font-size: 26px; font-weight: 660; letter-spacing: -.02em; margin-top: 2px; }
+
+  /* ---------- Patterns ---------- */
+  .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+  .audit { align-self: start; font-variant-numeric: tabular-nums; }
+  .col { display: grid; gap: 18px; min-width: 0; }
+  .habits .card { height: 100%; display: flex; flex-direction: column; }
+  .habits { align-items: stretch; }
+  .amount-l { font-size: 30px; line-height: 1.2; font-weight: 670; letter-spacing: -.025em; }
+  .row-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .habit-num { display: flex; align-items: baseline; gap: 9px; margin: 14px 0 12px; }
+  .cmp { display: grid; gap: 7px; font-size: 13px; margin-bottom: 14px; }
+  .cmp .r { display: grid; grid-template-columns: 92px 1fr 40px; gap: 10px; align-items: center; }
+  .cmp .track { height: 8px; border-radius: 99px; background: var(--soft); overflow: hidden; }
+  .cmp .track i { display: block; height: 100%; border-radius: 99px; background: var(--ink); }
+  .cmp .r.other .track i { background: color-mix(in srgb, var(--muted) 55%, transparent); }
+  .cmp .r b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .habits .btns { margin-top: auto; padding-top: 14px; }
+  .audit .head { color: var(--muted); margin-top: 16px; }
+  .audit .line { color: var(--muted); margin-top: 4px; }
+  .meter { height: 8px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 16%, transparent); margin: 16px 0 6px; overflow: hidden; }
+  .meter div { height: 100%; border-radius: 99px; background: var(--accent); }
+  .bars { margin-top: 18px; display: grid; gap: 6px; font-variant-numeric: tabular-nums; }
+  .bar { display: grid; grid-template-columns: 102px 1fr 66px; gap: 10px; align-items: center; font-size: 13px; color: var(--muted); }
+  .bar .num { text-align: right; }
+  .bar.current { color: var(--ink); font-weight: 620; }
+  .bar .track { position: relative; height: 14px; }
+  .bar .track::before { content: ""; position: absolute; left: 50%; top: -3px; bottom: -3px; border-left: 1px solid var(--line); }
+  .bar .fill { position: absolute; top: 0; height: 100%; }
+  .bars .note { margin-top: 5px; }
+  .say { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; display: grid; gap: 6px; }
+  .say p { text-wrap: pretty; }
+  .say .btns { margin-top: 8px; }
+
+  /* ---------- Where your results come from ---------- */
+  .facts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(188px, 1fr)); gap: 18px; margin-bottom: 18px; }
+  .fact { display: flex; flex-direction: column; }
+  .fact .big { font-size: 26px; line-height: 1.2; font-weight: 670; letter-spacing: -.02em; margin: 10px 0 6px; }
+  .fact p { color: var(--muted); font-size: 13.5px; text-wrap: pretty; }
+  .fact .btns { margin-top: auto; padding-top: 12px; }
+  .finding { margin: 12px 0 14px; text-wrap: pretty; }
+  .grp { display: grid; grid-template-columns: minmax(84px, 1.1fr) minmax(60px, 1.4fr) 74px 48px; gap: 6px 10px; align-items: center; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .grp .h { color: var(--muted); font-size: 12px; }
+  .grp .r { text-align: right; }
+  .grp button.lab { border: 0; background: none; padding: 3px 0; text-align: left; color: var(--ink); font-weight: 560; overflow-wrap: anywhere; line-height: 1.35; }
+  .grp button.lab:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .grp .lab small { color: var(--muted); font-weight: 400; }
+  .grp .early { color: var(--muted); }
+  .grp .early button.lab { color: var(--muted); }
+  .grp > div { display: contents; }
+  .grp .track { position: relative; height: 12px; }
+  .grp .track::before { content: ""; position: absolute; left: 50%; top: -3px; bottom: -3px; border-left: 1px solid var(--line); }
+  .grp .fill { position: absolute; top: 0; height: 100%; }
+  .grp .early .fill { opacity: .45; }
+
+  /* ---------- Combined patterns ---------- */
+  .combo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 520px)); gap: 18px; }
+  .combo .vs { display: grid; gap: 8px; margin: 14px 0 4px; }
+  .combo .vs div { display: flex; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: var(--r-s); background: var(--soft); font-size: 13px; }
+  .combo .vs div.me { background: var(--accent-soft); }
+  .combo .vs b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .combo .vs span { color: var(--muted); }
+  .combo .vs .me span { color: var(--ink); font-weight: 560; }
+
+  /* ---------- Setups and stops ---------- */
+  .bulk { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; padding: 10px 14px; margin-bottom: 12px; border-radius: var(--r-s); background: var(--accent-soft); }
+  .bulk b { font-weight: 620; }
+  td.c-pick, th.c-pick { width: 36px; padding-right: 0; }
+  .pick { width: 17px; height: 17px; accent-color: var(--accent-strong); cursor: pointer; }
+  .plan-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-top: 10px; }
+  .plan-row label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+  .plan-row select.field { min-width: 150px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 10px; }
+  .chips span { display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 12px; border-radius: 99px; background: var(--soft); border: 1px solid var(--line); font-weight: 550; font-size: 13px; }
+  .chips button { border: 0; background: none; color: var(--muted); width: 22px; height: 22px; border-radius: 50%; display: grid; place-content: center; padding: 0; }
+  .chips button:hover { background: var(--line); color: var(--ink); }
+  .chips .icon { width: 14px; height: 14px; }
+  .setup-table td, .setup-table th { padding: 10px 12px; }
+  @media (max-width: 600px) {
+    .setup-table td, .setup-table th { padding: 9px 6px; font-size: 12.5px; }
+    .setup-table td:first-child { white-space: normal; }
+    .setup-table .badge { display: table; margin-top: 3px; }
+  }
+
+  /* ---------- Commitment ---------- */
+  .commit-text { font-size: 18px; font-weight: 650; letter-spacing: -.01em; margin-top: 12px; }
+  .commit-form { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .commit-form .unit input { width: 64px; }
+  .commit-history { margin-top: 14px; }
+  .commit-history summary { cursor: pointer; padding: 6px 0; }
+  .commit-history .row { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--grid); font-size: 13px; }
+
+  /* ---------- What-if simulator ---------- */
+  .sim { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: 18px; align-items: start; }
+  .sim .setrow { padding: 11px 0; flex-wrap: nowrap; }
+  .sim .setrow .what { flex: 1; min-width: 0; }
+  .sim .setrow .btns { flex-wrap: nowrap; gap: 6px; }
+  .sim .unit input { width: 64px; }
+  .sim input[type=time].field { width: 104px; padding-left: 8px; padding-right: 4px; }
+  .sim select.field { max-width: 130px; }
+  .simtable { width: 100%; border-collapse: collapse; margin: 12px 0 4px; font-variant-numeric: tabular-nums; }
+  .simtable th, .simtable td { padding: 9px 8px; border-bottom: 1px solid var(--grid); text-align: right; white-space: nowrap; }
+  .simtable th:first-child, .simtable td:first-child { text-align: left; color: var(--muted); }
+  .simtable th { font-size: 12.5px; color: var(--muted); font-weight: 560; }
+  .halves { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+  .halves > div { padding: 14px; border-radius: var(--r-s); background: var(--soft); font-size: 13px; }
+  .halves b { font-size: 17px; font-weight: 680; }
+  .verdict { margin-top: 12px; padding: 12px 14px; border-radius: var(--r-s); font-size: 13.5px; }
+  .verdict.ok { background: var(--pos-soft); color: var(--pos); }
+  .verdict.warn { background: var(--flag-soft); color: var(--flag-ink); }
+  .verdict.plain { background: var(--soft); }
+  .saved-row { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--grid); flex-wrap: wrap; }
+  @media (max-width: 1000px) { .sim { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 600px) {
+    .halves { grid-template-columns: minmax(0, 1fr); } .simtable th, .simtable td { padding: 8px 4px; font-size: 12.5px; }
+    .sim .setrow { flex-wrap: wrap; } .sim .setrow .what { flex-basis: 100%; }
+  }
+
+  /* ---------- Drawdown ---------- */
+  .dd { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin: 16px 0 6px; }
+  .dd > div { padding: 16px; border-radius: var(--r-s); background: var(--soft); min-width: 0; }
+  .dd .big { font-size: 28px; font-weight: 700; letter-spacing: -.02em; margin: 4px 0; }
+  .dd p { color: var(--muted); font-size: 13px; text-wrap: pretty; }
+  .dd .btns { margin-top: 10px; }
+  @media (max-width: 600px) { .dd { grid-template-columns: minmax(0, 1fr); } }
+
+  /* ---------- Notes ---------- */
+  .moods { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; }
+  .moods button { border: 1px solid var(--line); background: var(--surface); border-radius: 99px; padding: 5px 12px; font-weight: 550; color: var(--muted); }
+  .moods button:hover { color: var(--ink); border-color: var(--muted); }
+  .moods button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+  textarea.field { width: 100%; min-height: 96px; resize: vertical; line-height: 1.5; padding: 9px 11px; }
+  .note-foot { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+  .noteicon { width: 15px; height: 15px; vertical-align: -2px; margin-left: 6px; color: var(--muted); }
+  .notebox { background: var(--soft); border-radius: var(--r-s); padding: 14px; margin-top: 6px; }
+  .mood-tag { display: inline-flex; font-size: 12px; font-weight: 580; padding: 2px 8px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+
+  /* ---------- Trades ---------- */
+  .tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  .tools input[type=search] { width: 210px; }
+  .sumline { display: flex; gap: 4px 20px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; color: var(--muted); }
+  .sumline b { color: var(--ink); font-weight: 620; } .sumline b.pos { color: var(--pos); } .sumline b.neg { color: var(--neg); }
+  .tablewrap { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  th { font-size: 12.5px; color: var(--muted); font-weight: 560; }
+  th button { border: 0; background: none; padding: 0; color: inherit; font-weight: inherit; }
+  th button:hover { color: var(--ink); }
+  td.num, th.num { text-align: right; }
+  td.wrap { white-space: normal; min-width: 240px; }
+  td .s { color: var(--muted); font-size: 12.5px; }
+  td .linkbtn { color: var(--ink); font-weight: 580; }
+  tr.click { cursor: pointer; }
+  tr.click:hover td { background: var(--soft); }
+
+  /* ---------- Settings ---------- */
+  .settings { max-width: 800px; }
+  .setrow { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 14px 0; border-top: 1px solid var(--grid); }
+  .setrow:first-of-type { margin-top: 14px; }
+  .setrow .what { display: block; font-weight: 560; }
+  .setrow .why { display: block; color: var(--muted); font-size: 13px; max-width: 52ch; }
+  .setfoot { border-top: 1px solid var(--grid); padding-top: 16px; display: flex; gap: 12px 18px; align-items: center; flex-wrap: wrap; }
+  .conn { display: flex; gap: 10px 12px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+  .conn .state { display: inline-flex; gap: 8px; align-items: center; font-weight: 600; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: color-mix(in srgb, var(--muted) 55%, transparent); }
+  .dot.on { background: var(--pos); }
+  .steps { margin: 12px 0 0; padding-left: 20px; display: grid; gap: 7px; color: var(--muted); }
+  .steps b { color: var(--ink); font-weight: 600; }
+  .alert-line { padding: 9px 0; border-top: 1px solid var(--grid); }
+
+  /* ---------- Panels (trade, day, import) ---------- */
+  dialog { border: 0; padding: 0; background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
+  dialog::backdrop { background: rgba(10, 15, 20, .42); }
+  #panel { margin: 0 0 0 auto; width: min(440px, 100vw); height: 100dvh; max-height: none; max-width: none; padding: 24px; overflow-y: auto; }
+  #panel[open] { animation: slide .2s ease-out; }
+  @keyframes slide { from { transform: translateX(32px); opacity: 0; } }
+  #importDlg { width: min(560px, calc(100vw - 32px)); max-height: min(90dvh, 820px); border-radius: 18px; padding: 24px; overflow-y: auto; }
+  .files .file { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-top: 1px solid var(--grid); padding: 10px 0; }
+  .files .file b { font-weight: 560; overflow-wrap: anywhere; }
+  .files .empty { padding: 10px 0; text-align: left; }
+  .dlg-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 6px; }
+  .list { display: grid; margin-top: 8px; }
+  .list button { display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: left; border: 0; border-top: 1px solid var(--grid); background: none; padding: 11px 0; }
+  .list button:hover .n { text-decoration: underline; text-underline-offset: 3px; }
+  .list .n { font-weight: 560; display: block; }
+  .list .amt { font-weight: 620; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .drop { display: block; width: 100%; border: 1.5px dashed var(--line); border-radius: var(--r); background: var(--soft); padding: 28px 20px; text-align: center; margin: 16px 0 20px; }
+  .drop:hover, .drop.over { border-color: var(--accent); background: var(--accent-soft); }
+  .drop b { display: block; font-weight: 600; }
+  .foot { color: var(--muted); font-size: 12.5px; margin-top: 36px; max-width: 90ch; }
+
+  /* ---------- Milestones ---------- */
+  .ms-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+  @media (max-width: 1240px) { .ms-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 600px) { .ms-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .ms { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; padding: 14px; background: var(--soft); }
+  .ms .mi { width: 34px; height: 34px; border-radius: 10px; display: grid; place-content: center; background: var(--surface); color: var(--muted); margin-bottom: 10px; }
+  .ms .mi svg { width: 18px; height: 18px; }
+  .ms b { display: block; font-weight: 620; }
+  .ms p { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .ms .pbar { height: 4px; border-radius: 99px; background: var(--grid); margin-top: 10px; overflow: hidden; }
+  .ms .pbar i { display: block; height: 100%; border-radius: 99px; background: var(--muted); transform-origin: left; animation: grow-x 1s var(--ease) both; }
+  .ms.got { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: var(--accent-soft); }
+  .ms.got .mi { background: var(--accent-strong); color: #fff; }
+  .ms.got .pbar i { background: var(--accent); }
+  .ms.new::after { content: ""; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, .22) 50%, transparent 65%); transform: translateX(-100%); animation: shine 1.6s .4s var(--ease) 2; }
+  @keyframes shine { to { transform: translateX(100%); } }
+
+  .dots { display: inline-flex; gap: 3px; vertical-align: middle; margin-right: 6px; }
+  .dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--grid); }
+  .dots i.on { background: var(--accent); }
+  input[type=time].field { width: 120px; }
+  .subhead { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line); }
+
+  /* ---------- Motion (all switched off by "Reduce motion") ---------- */
+  @keyframes enter { from { opacity: 0; transform: translateY(14px); } }
+  @keyframes grow-x { from { transform: scaleX(0); } }
+  @keyframes grow-y { from { transform: scaleY(0); } }
+  @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes pop { from { opacity: 0; transform: scale(.3); } }
+  .screen:not([hidden]) > *, .screen:not([hidden]) > section > .two > *, .screen:not([hidden]) .hero > * { animation: enter .55s var(--ease) both; }
+  .screen > :nth-child(2), .hero > :nth-child(2) { animation-delay: .06s !important; }
+  .screen > :nth-child(3) { animation-delay: .12s !important; }
+  .screen > :nth-child(4) { animation-delay: .18s !important; }
+  .screen > :nth-child(n+5) { animation-delay: .24s !important; }
+  .chart.anim .line { stroke-dasharray: 1; animation: draw 1.2s var(--ease) both; }
+  .chart.anim .area { animation: fade .9s .45s both; }
+  .chart.anim .dot { transform-box: fill-box; transform-origin: center; animation: pop .45s var(--ease) both; }
+  .chart.anim .barv { transform-box: fill-box; animation: grow-y .7s var(--ease) both; }
+  .chart .barv.up { transform-origin: bottom; } .chart .barv.dn { transform-origin: top; }
+  .cmp .track i, .meter div, .bar .fill, .grp .fill { transform-origin: left; animation: grow-x .9s .15s var(--ease) both; }
+  .bar .fill[style*="right:"], .grp .fill[style*="right:"] { transform-origin: right; }
+
+  /* ---------- Smaller screens ---------- */
+  @media (max-width: 1100px) {
+    .hero, .calwrap { grid-template-columns: minmax(0, 1fr); }
+    .dayboxes { grid-template-columns: repeat(20, 1fr); }
+    .plan .linkbtn { margin-top: 0; }
+    .stats { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    .stats > div { grid-column: span 2; }
+    .stats > div:nth-child(n+4) { grid-column: span 3; border-top: 1px solid var(--line); }
+    .stats > div:nth-child(4) { border-left: 0; }
+  }
+  @media (max-width: 860px) {
+    .frame { display: block; }
+    main { padding: 20px 16px calc(96px + env(safe-area-inset-bottom)); }
+    .side { position: fixed; inset: auto 0 0 0; height: auto; z-index: 20; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line); }
+    .brand, .side-foot { display: none; }
+    .nav { grid-template-columns: repeat(4, 1fr); }
+    .nav a { flex-direction: column; gap: 2px; font-size: 12px; padding: 6px 2px; }
+    .nav a[aria-current="page"] { background: none; box-shadow: none; color: var(--accent); }
+    #toast { bottom: 88px; }
+    .two { grid-template-columns: minmax(0, 1fr); }
+    .grp { grid-template-columns: minmax(80px, 1.2fr) minmax(40px, 1fr) 70px 40px; }
+  }
+  @media (max-width: 600px) {
+    .grp { grid-template-columns: minmax(0, 1fr) 76px 42px; }
+    .grp .track, .grp > span:nth-child(2) { display: none; }
+    .col { display: contents; }
+  }
+  @media (max-width: 600px) {
+    .card { padding: 18px 16px; }
+    .data-ctl { width: 100%; }
+    .data-ctl .seg { flex: 1; }
+    .data-ctl .seg button { flex: 1; padding: 5px 8px; }
+    .chart { height: 210px; }
+    .dayboxes { grid-template-columns: repeat(10, 1fr); }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0; }
+    .stats > div, .stats > div:nth-child(n+4) { grid-column: auto; border-left: 0; border-top: 1px solid var(--line); padding: 14px 16px; }
+    .stats > div:first-child { grid-column: 1 / -1; border-top: 0; }
+    .stats > div:nth-child(odd):not(:first-child) { border-left: 1px solid var(--line); }
+    .cal { gap: 4px; }
+    .cell { min-height: 58px; padding: 6px 5px; border-radius: 7px; }
+    .cell .a { font-size: 11.5px; letter-spacing: -.02em; }
+    .cell .t, .cell .rs { display: none; }
+    .cell .brk { right: 5px; top: 10px; width: 7px; height: 7px; }
+    .setrow.num { flex-direction: column; align-items: flex-start; }
+    .tools .field { flex: 1 1 130px; min-width: 0; }
+    .tools input[type=search] { flex-basis: 100%; }
+    .cal-head { flex-wrap: nowrap; }
+    /* Trades become a list: instrument and result on one line, the rest below. */
+    #tradeTable thead { display: none; }
+    #tradeTable, #tradeTable tbody { display: block; }
+    #tradeTable tr { display: grid; grid-template-columns: 26px 1fr auto; gap: 2px 12px; padding: 13px 16px 13px 10px; border-bottom: 1px solid var(--grid); }
+    #tradeTable .c-pick { grid-column: 1; grid-row: 1 / span 3; width: auto; padding-top: 2px; }
+    #tradeTable td { border: 0; padding: 0; white-space: normal; }
+    #tradeTable .c-name { order: 1; } #tradeTable .c-pnl { order: 2; } #tradeTable .c-date { order: 3; } #tradeTable .c-held { order: 4; text-align: right; } #tradeTable .c-flags { order: 5; grid-column: 2 / -1; }
+    #tradeTable .c-qty, #tradeTable .c-px { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-overview" viewBox="0 0 24 24"><path d="M3 17l5.5-6 4 4L21 6M15.500 6H21v5.500"/></symbol>
+  <symbol id="i-patterns" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+  <symbol id="i-trades" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3.500 6h.01M3.500 12h.01M3.500 18h.01"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-11.500 7.200L4 20l1-4A8 8 0 1 1 20 12z"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="M14.500 6l-6 6 6 6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M9.500 6l6 6-6 6"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 4h14v12l-4 4H5z"/><path d="M9 9h6M9 13h4"/></symbol>
+  <symbol id="i-streak" viewBox="0 0 24 24"><path d="M13 2 5 13.500h6L10 22l9-12h-6z"/></symbol>
+  <symbol id="i-medal" viewBox="0 0 24 24"><circle cx="12" cy="14" r="6"/><path d="M8.500 9.500 6 3h4l2 4 2-4h4l-2.500 6.500M12 11.500l.9 1.800 2 .3-1.450 1.400.35 2L12 16.050 10.200 17l.35-2-1.450-1.400 2-.3z"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+</svg>
+
+<div class="frame">
+  <aside class="side">
+    <div class="brand">
+      <svg viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7" fill="var(--ink)"/><path d="M6 17.500l4.500-5 3.500 3 6-7.500" fill="none" stroke="var(--on-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="14" cy="15.500" r="2.300" fill="var(--accent)"/></svg>
+      TradeMirror
+    </div>
+    <nav class="nav" aria-label="Screens">
+      <a href="#overview" data-tab="overview"><svg class="icon" aria-hidden="true"><use href="#i-overview"/></svg>Overview</a>
+      <a href="#patterns" data-tab="patterns"><svg class="icon" aria-hidden="true"><use href="#i-patterns"/></svg>Patterns</a>
+      <a href="#trades" data-tab="trades"><svg class="icon" aria-hidden="true"><use href="#i-trades"/></svg>Trades</a>
+      <a href="#settings" data-tab="settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>Settings</a>
+    </nav>
+    <div class="side-foot">
+      <b><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>Read-only</b>
+      This site can't place, change or cancel orders. Your trades stay in this browser.
+    </div>
+  </aside>
+
+  <main>
+    <header class="page-head">
+      <div><h1 id="pageTitle">Overview</h1><p class="sub" id="range">Starting up. The first visit can take a few seconds…</p></div>
+      <div class="data-ctl">
+        <div class="seg" id="sourceSeg" role="group" aria-label="Which trades to show">
+          <button data-src="sample">Sample</button>
+          <button data-src="upload">My trades</button>
+        </div>
+        <button class="btn" id="importBtn">Add file</button>
+      </div>
+    </header>
+    <div class="msg err" id="error" role="alert" hidden></div>
+    <div class="msg ok" id="okMsg" role="status" hidden></div>
+
+    <!-- ===== Overview ===== -->
+    <div class="screen stack" id="overview">
+      <div class="hero">
+        <section class="card">
+          <div class="hero-top">
+            <div>
+              <h2>Net P&amp;L after charges</h2>
+              <div class="hero-num" id="netPnl">–</div>
+              <p class="note" id="netHint"></p>
+              <p class="note" id="chargeSplit"></p>
+            </div>
+            <div class="seg" id="chartSeg" role="group" aria-label="Chart view">
+              <button data-view="total" class="on">Running total</button>
+              <button data-view="day">Each day</button>
+            </div>
+          </div>
+          <div class="chart" id="chart"></div>
+          <div class="key"><span><i></i>Day you broke one of your rules</span><span id="ddKey" hidden><i style="border-radius:2px;background:color-mix(in srgb, var(--neg) 35%, transparent)"></i>Largest drawdown</span><span>Click a day to see its trades</span></div>
+        </section>
+        <section class="card plan">
+          <h2>Did you keep to your plan?</h2>
+          <div class="ring-row">
+            <div class="ring" role="img" id="ringBox" aria-label="Discipline score">
+              <svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="52"/><circle class="val" id="ringVal" cx="60" cy="60" r="52" pathLength="1"/></svg>
+              <div class="num"><b id="score" data-fmt="int">–</b><span>of 100</span></div>
+            </div>
+            <div class="level"><span class="note">Discipline level</span><b id="levelName">–</b><div class="ladder" id="ladder"></div><span class="note" id="levelNext"></span></div>
+          </div>
+          <div class="streak" id="streak" hidden><svg class="icon" aria-hidden="true"><use href="#i-streak"/></svg><span id="streakText"></span></div>
+          <div class="dayboxes" id="dayboxes"></div>
+          <p class="note" id="dayboxNote"></p>
+          <div class="facts" id="planFacts"></div>
+          <a class="linkbtn" href="#breaksSec">See your rule breaks</a>
+        </section>
+      </div>
+      <section class="card" id="commitSec">
+        <div class="row-top"><div><h2 id="commitTitle">One commitment a week</h2><p class="sub" id="commitSub">Pick one thing to hold yourself to for a trading week, Monday to Friday. Only trades entered after you save it count.</p></div><span id="commitBadge"></span></div>
+        <div id="commitBody"></div>
+        <form id="commitForm" class="commit-form" hidden>
+          <div class="plan-row">
+            <label>Commitment<select class="field" id="cKind"></select></label>
+            <span id="cParams" class="plan-row" style="margin:0"></span>
+          </div>
+          <div class="plan-row">
+            <span class="seg" id="cWeek" role="group" aria-label="Which week"><button type="button" data-week-pick="current">This week</button><button type="button" data-week-pick="next">Next week</button></span>
+            <button class="btn">Save commitment</button><button type="button" class="btn ghost" id="cCancel" hidden>Cancel</button>
+          </div>
+          <p class="note mt-1" id="cNote"></p>
+        </form>
+        <details class="commit-history" id="commitHistory" hidden><summary class="note">Past commitments</summary><div id="commitPast"></div></details>
+      </section>
+      <div class="coach" id="headline" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>
+        <div><p id="headlineText"></p><a class="linkbtn" href="#patterns">See what each habit cost</a></div>
+      </div>
+      <section class="card stats" id="stats" aria-label="Key numbers"></section>
+      <section class="card" id="ddCard">
+        <div class="row-top"><div><h2>Drawdown</h2><p class="sub">How far your running net P&amp;L has fallen from a peak.</p></div><span id="ddBadge"></span></div>
+        <div class="dd" id="ddBody"></div>
+        <p class="note mt-1">Based on each day's closing total (net after charges, booked on the day a trade closed), starting from ₹0 before your first trade. Shown in rupees only, because the app doesn't know your trading capital.</p>
+      </section>
+      <div class="calwrap">
+        <section class="card" id="calendar">
+          <div class="cal-head">
+            <div><h2 id="calTitle"></h2><p class="note" id="calSum"></p></div>
+            <div class="btns">
+              <button class="btn ghost icon-only" id="calPrev" aria-label="Previous month"><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg></button>
+              <button class="btn ghost icon-only" id="calNext" aria-label="Next month"><svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button>
+            </div>
+          </div>
+          <div class="cal" id="cal"></div>
+        </section>
+        <section class="card weeknotes" id="weekNotes" aria-live="polite"></section>
+      </div>
+      <section class="card" id="milestonesSec">
+        <div class="row-top"><div><h2>Milestones</h2><p class="sub">Earned only by sticking to your plan. Never for profit, and never for trading more.</p></div><span class="note" id="msCount"></span></div>
+        <div class="ms-grid" id="milestones"></div>
+      </section>
+    </div>
+
+    <!-- ===== Patterns ===== -->
+    <div class="screen stack" id="patterns" hidden>
+      <section>
+        <div class="sec-head"><div><h2>What your habits cost</h2>
+          <p class="sub">The net result of the trades that match each habit. One trade can match several, so don't add these together.</p></div></div>
+        <div class="two habits" id="patternCards"></div>
+      </section>
+      <section id="setupsSec" class="wide-gap">
+        <div class="sec-head"><div><h2>Setups and planned risk</h2>
+          <p class="sub" id="tagCount"></p></div><a class="linkbtn" href="#setupSettings">Setups and default stop</a></div>
+        <div class="two" id="setupCards"></div>
+      </section>
+      <section id="combos" class="wide-gap">
+        <div class="sec-head"><div><h2>Combined patterns</h2>
+          <p class="sub">Where two conditions together explain your results better than either alone. These are leads to test, not proof: many combinations are checked, so some will look striking by chance.</p></div></div>
+        <div class="combo-grid" id="comboCards"></div>
+        <p class="note mt-1" id="comboNote"></p>
+      </section>
+      <section id="results" class="wide-gap">
+        <div class="sec-head"><div><h2>Where your results come from</h2>
+          <p class="sub" id="splitsNote">Your trades split different ways. Groups with fewer than 10 trades are too few to judge. Click a group to see its trades.</p></div></div>
+        <div class="facts-grid" id="factCards"></div>
+        <div class="two" id="splitCards"></div>
+      </section>
+      <section id="audit" class="wide-gap">
+        <div class="sec-head"><div><h2>Rule audit</h2></div><a class="linkbtn" href="#rulesSec">Change my rules</a></div>
+        <div class="coach" style="margin-bottom:18px"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>
+          <p>Your score checks that you follow the plan. This checks whether the plan itself is right, rule by rule, in rupees.</p></div>
+        <div class="two" id="audits"></div>
+        <p class="note" style="margin-top:14px;max-width:90ch">Confidence compares the win rate of the trades a rule blocks with all your other trades (a two-proportion z-test). Fewer than 10 blocked trades is too early to judge. Describes your past trades only; not investment advice.</p>
+      </section>
+      <section id="simSec" class="wide-gap">
+        <div class="sec-head"><div><h2>What-if simulator</h2>
+          <p class="sub">Combine rules and replay your trades day by day to see which ones they would have blocked. Removing past trades can't show what you would have done instead.</p></div></div>
+        <div class="sim">
+          <form class="card" id="simForm">
+            <h3>Rules</h3>
+            <label class="setrow"><span class="what">Trade limit</span><span class="btns"><span class="unit"><input type="number" min="1" max="50" data-sim="trade_limit" value="4"> a day</span><input type="checkbox" class="switch" role="switch" data-simon="trade_limit" aria-label="Trade limit on"></span></label>
+            <label class="setrow"><span class="what">Daily loss stop</span><span class="btns"><span class="unit">₹ <input type="number" min="1" step="any" data-sim="daily_stop" value="1500"></span><input type="checkbox" class="switch" role="switch" data-simon="daily_stop" aria-label="Daily loss stop on"></span></label>
+            <label class="setrow"><span class="what">Cool-off after a loss</span><span class="btns"><span class="unit"><input type="number" min="1" max="240" data-sim="cool_off" value="15"> min</span><input type="checkbox" class="switch" role="switch" data-simon="cool_off" aria-label="Cool-off on"></span></label>
+            <label class="setrow"><span class="what">No expiry-day trades</span><input type="checkbox" class="switch" role="switch" data-simon="no_expiry" aria-label="No expiry-day trades on"></label>
+            <label class="setrow"><span class="what">Block a time window</span><span class="btns"><input type="time" class="field" data-sim="from" value="09:30" aria-label="Window from"><input type="time" class="field" data-sim="to" value="11:00" aria-label="Window to"><input type="checkbox" class="switch" role="switch" data-simon="block_window" aria-label="Blocked window on"></span></label>
+            <label class="setrow"><span class="what">Exclude a setup</span><span class="btns"><select class="field" data-sim="exclude_setup" id="simSetup"></select><input type="checkbox" class="switch" role="switch" data-simon="exclude_setup" id="simSetupOn" aria-label="Exclude setup on"></span></label>
+            <div class="setfoot"><button type="button" class="btn ghost" id="simMine">Start from my rules</button><button type="button" class="btn ghost" id="simClear">Switch all off</button></div>
+          </form>
+          <div class="card" id="simOut" aria-live="polite"></div>
+        </div>
+        <div class="card mt-1" id="simSaved" style="margin-top:18px"></div>
+      </section>
+    </div>
+
+    <!-- ===== Trades ===== -->
+    <div class="screen" id="trades" hidden>
+      <div class="tools"><div class="seg" id="tradeSeg" role="group" aria-label="Trades view">
+        <button data-go="allTrades">All trades</button><button data-go="byDay">By day</button>
+        <button data-go="breaksSec">Rule breaks</button><button data-go="positionsSec">Positions</button>
+      </div></div>
+      <section id="allTrades" class="sub-view">
+        <div class="tools">
+          <input class="field" type="search" id="fText" placeholder="Search instruments and notes" aria-label="Search trades">
+          <select class="field" id="fResult" aria-label="Result"><option value="">Wins and losses</option><option value="win">Wins</option><option value="loss">Losses</option></select>
+          <select class="field" id="fFlag" aria-label="Habit"></select>
+          <select class="field" id="fMonth" aria-label="Month"></select>
+          <select class="field" id="fMood" aria-label="Mood"></select>
+          <select class="field" id="fSetup" aria-label="Setup"></select>
+          <button class="btn ghost" id="clearFilter" hidden>Clear filters</button>
+        </div>
+        <div class="msg" id="oddNote" style="background:var(--flag-soft);color:var(--flag-ink)" hidden></div>
+        <div class="sumline" id="filterNote" aria-live="polite"></div>
+        <div class="bulk" id="bulkBar" hidden><b id="bulkCount"></b><select class="field" id="bulkSetup" aria-label="Setup for the selected trades"></select><button class="btn" id="bulkApply">Set setup</button><button class="btn ghost" id="bulkClear">Clear selection</button></div>
+        <div class="tablewrap"><table id="tradeTable"></table></div>
+      </section>
+      <section id="byDay" class="sub-view" hidden><div class="tablewrap"><table id="days"></table></div></section>
+      <section id="breaksSec" class="sub-view" hidden><div class="tablewrap"><table id="breaks"></table></div></section>
+      <section id="positionsSec" class="sub-view stack" hidden>
+        <div id="openSec"><div class="sec-head"><div><h2>Still open</h2><p class="sub">Positions that were never closed in this data. They are not counted in P&amp;L.</p></div></div><div class="tablewrap"><table id="open"></table></div></div>
+        <div class="card empty" id="noPositions">No open positions in this data.</div>
+      </section>
+    </div>
+
+    <!-- ===== Settings ===== -->
+    <div class="screen stack settings" id="settings" hidden>
+      <section class="card" id="rulesSec">
+        <h2>My trading rules</h2>
+        <p class="sub">Set these to your own plan. Everything recalculates when you save.</p>
+        <form id="rulesForm">
+          <label class="setrow num"><span><span class="what">Trades a day</span><span class="why">Trades after this number count as over your limit.</span></span><span class="unit"><input type="number" min="0" id="maxTrades"> trades</span></label>
+          <label class="setrow num"><span><span class="what">Daily loss limit</span><span class="why">Trades opened after the day is down this much count as breaking the rule.</span></span><span class="unit">₹ <input type="number" min="0" step="any" id="lossLimit"></span></label>
+          <label class="setrow num"><span><span class="what">Cool-off after a loss</span><span class="why">How long you want to wait before the next trade.</span></span><span class="unit"><input type="number" min="1" id="window"> minutes</span></label>
+          <label class="setrow"><span><span class="what">No expiry-day trades</span><span class="why">Flags trades in contracts that expire the same day.</span></span><input type="checkbox" class="switch" role="switch" id="noExpiry"></label>
+          <div class="setfoot"><button class="btn" id="saveRules">Save rules</button><a class="linkbtn" href="#audit">See how each rule has done</a></div>
+        </form>
+      </section>
+      <section class="card" id="setupSettings">
+        <h2>Setups and stops</h2>
+        <p class="sub">Your setup list for tagging trades, and an optional default stop.</p>
+        <div class="chips" id="setupChips"></div>
+        <form class="form" id="setupAddForm" style="gap:8px"><input class="field" id="setupNew" maxlength="30" placeholder="New setup, e.g. Gap fill" aria-label="New setup name"><button class="btn ghost">Add setup</button></form>
+        <form id="stopForm">
+          <label class="setrow num"><span><span class="what">Default stop</span><span class="why" id="stopWhy">A % of the entry premium. It applies only to trades entered after you save it, is labelled "Default stop", and you can override it on any trade. Leave empty to switch it off.</span></span><span class="unit"><input type="number" min="0.1" max="99.9" step="any" id="defStop"> % of premium</span></label>
+          <label class="setrow"><span><span class="what">Include stops added later</span><span class="why">Stops you enter after a trade has closed are labelled "Added later" and left out of the headline risk numbers unless this is on.</span></span><input type="checkbox" class="switch" role="switch" id="lateStops"></label>
+          <div class="setfoot"><button class="btn">Save default stop</button></div>
+        </form>
+      </section>
+      <section class="card" id="chargesSec">
+        <h2>Your broker's charges</h2>
+        <p class="sub">These are typical rates for options, not your broker's. Check them against a recent contract note and change any that differ. Where a ledger covers a day, its exact total is used instead.</p>
+        <form id="ratesForm">
+          <label class="setrow num"><span><span class="what">Brokerage</span><span class="why">For each buy or sell.</span></span><span class="unit">₹ <input type="number" min="0" step="any" data-rate="brokerage_per_order"></span></label>
+          <label class="setrow num"><span><span class="what">STT</span><span class="why">Securities transaction tax, on what you sell. Billed in whole rupees.</span></span><span class="unit"><input type="number" min="0" step="any" data-rate="stt_sell_pct"> %</span></label>
+          <label class="setrow num"><span><span class="what">Exchange transaction charges</span><span class="why">On everything you buy and sell.</span></span><span class="unit"><input type="number" min="0" step="any" data-rate="txn_pct"> %</span></label>
+          <label class="setrow num"><span><span class="what">GST</span><span class="why">On brokerage plus transaction charges.</span></span><span class="unit"><input type="number" min="0" step="any" data-rate="gst_pct"> %</span></label>
+          <label class="setrow num"><span><span class="what">SEBI fee</span><span class="why">Per crore bought and sold.</span></span><span class="unit">₹ <input type="number" min="0" step="any" data-rate="sebi_per_crore"></span></label>
+          <label class="setrow num"><span><span class="what">Stamp duty</span><span class="why">On what you buy. Billed in whole rupees.</span></span><span class="unit"><input type="number" min="0" step="any" data-rate="stamp_buy_pct"> %</span></label>
+          <div class="setfoot"><button class="btn">Save charges</button><span class="note" id="ratesCheck"></span></div>
+        </form>
+      </section>
+      <section class="card" id="dataSec">
+        <h2>Your data</h2>
+        <p class="sub">Your trades, notes and settings are saved only in this browser, on this device. They are never sent to us or anyone else, so nobody can recover them for you.</p>
+        <p class="sub">Clearing your browsing data erases them, and some browsers (such as Safari) can erase a site's data after about a week without a visit. Download a backup regularly.</p>
+        <div class="btns" style="margin-top:16px"><button class="btn" id="backupBtn">Download a backup</button><button class="btn ghost" id="restoreBtn">Restore a backup</button><button class="btn ghost" id="eraseBtn">Erase everything</button></div>
+        <p class="note" style="margin-top:10px">A backup contains your trades and notes in readable form, so keep it somewhere private.</p>
+        <input type="file" id="restoreInput" accept=".json,application/json" hidden>
+      </section>
+      <section class="card">
+        <div class="row-top"><div><h2>Appearance</h2><p class="sub">Dark by default. Auto follows your device.</p></div>
+          <div class="seg" id="themeSeg" role="group" aria-label="Appearance"><button data-theme-set="auto">Auto</button><button data-theme-set="light">Light</button><button data-theme-set="dark">Dark</button></div></div>
+      </section>
+    </div>
+
+    <footer class="foot" id="footNote"></footer>
+  </main>
+</div>
+
+<dialog id="panel" aria-label="Details"></dialog>
+<dialog id="importDlg" aria-labelledby="impTitle">
+  <div class="dlg-head"><h2 id="impTitle">Your files</h2><button class="btn ghost icon-only" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <p class="sub">Each tradebook you add joins your history; trades already saved are skipped. Your files stay in this browser.</p>
+  <button class="drop" id="drop"><b>Add tradebooks: choose files, or drop them here</b><span class="note">Excel or CSV from your broker: today's, a week's or a whole year's.</span></button>
+  <div class="msg ok" id="impMsg" role="status" hidden></div>
+  <h3>Tradebooks</h3><div class="files" id="tbList"></div>
+  <div class="row-top" style="margin-top:22px;align-items:center"><h3>Ledgers, for exact charges</h3><button class="btn ghost" id="ledgerBtn">Add ledger</button></div>
+  <p class="note" id="ledgerText" style="margin-top:4px"></p>
+  <div class="files" id="ledList"></div>
+  <input type="file" id="fileInput" accept=".csv,.xlsx,text/csv" multiple hidden>
+  <input type="file" id="ledgerInput" accept=".csv,.xlsx,text/csv" hidden>
+</dialog>
+<div id="tip"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
