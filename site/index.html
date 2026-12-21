@@ -69,7 +69,7 @@
   /* ---------- Frame: side menu on desktop, bottom tabs on phones ---------- */
   .frame { display: grid; grid-template-columns: 216px minmax(0, 1fr); max-width: 1440px; margin: 0 auto; }
   .side { position: sticky; top: 0; height: 100vh; padding: 28px 12px 24px 20px; display: flex; flex-direction: column; }
-  .brand { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 680; letter-spacing: -.01em; padding: 0 10px 26px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 680; letter-spacing: -.01em; padding: 4px 10px; margin: -4px 0 22px; border-radius: var(--r-s); color: var(--ink); text-decoration: none; }
   .brand svg { width: 26px; height: 26px; }
   .nav { display: grid; gap: 2px; }
   .nav a { display: flex; align-items: center; gap: 11px; padding: 9px 10px; border-radius: var(--r-s); color: var(--muted); text-decoration: none; font-weight: 550; }
@@ -513,10 +513,10 @@
 
 <div class="frame">
   <aside class="side">
-    <div class="brand">
+    <a class="brand" href="#overview" data-go="overview" title="Go to Overview">
       <svg viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7" fill="var(--ink)"/><path d="M6 17.500l4.500-5 3.500 3 6-7.500" fill="none" stroke="var(--on-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="14" cy="15.500" r="2.300" fill="var(--accent)"/></svg>
       TradeMirror
-    </div>
+    </a>
     <nav class="nav" aria-label="Screens">
       <a href="#overview" data-tab="overview"><svg class="icon" aria-hidden="true"><use href="#i-overview"/></svg>Overview</a>
       <a href="#patterns" data-tab="patterns"><svg class="icon" aria-hidden="true"><use href="#i-patterns"/></svg>Patterns</a>
