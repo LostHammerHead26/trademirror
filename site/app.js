@@ -6,7 +6,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const inr = (x, sign = true, rs = "₹") => {
   if (x === null || x === undefined) return "–";
   const n = Math.round(Math.abs(x)), s = rs + n.toLocaleString("en-IN");
-  return !n ? s : x < 0 ? "−" + s : (sign ? "+" : "") + s;
+  return (!n ? s : x < 0 ? "−" + s : (sign ? "+" : "") + s).replace(/^([+−])/, "$1\u2060");   // the sign never wraps away from its amount
 };
 const price = x => x === null || x === undefined ? "–" : "₹" + Number(x).toLocaleString("en-IN", { maximumFractionDigits: 2 });
 const cls = x => Math.round(x) > 0 ? "pos" : Math.round(x) < 0 ? "neg" : "";
@@ -30,7 +30,7 @@ const picked = new Set();   // note keys of trades selected for bulk tagging
 let filter = blank(), sort = { key: "entry", dir: -1 };
 
 /* Requests go to a background worker in this browser (worker.js), never to a server. */
-const engine = new Worker("worker.js", { type: "module" }), waiting = new Map();
+const engine = new Worker("worker.js?v=2", { type: "module" }), waiting = new Map();
 let engineFailed = false, nextId = 1;
 const START_ERROR = "The app couldn't start. Check your internet connection and reload the page. It needs an up-to-date Chrome, Edge, Firefox or Safari.";
 function failEngine() {
@@ -81,7 +81,7 @@ function render(r) {
   ].filter(Boolean).join(" ");
   $("footNote").textContent = "P&L is after charges. Each day's charges are shared among that day's trades by turnover. A partial exit counts as its own trade. Unsold options past expiry are counted as expiring worthless. Describes your past trades only; not investment advice.";
   renderFiles(r);
-  renderOverview(r); renderCalendar(); renderPatterns(r); renderResults(r.insights); renderSetups(r); renderCombos(r.combos); renderDrawdown(r.insights && r.insights.drawdown); renderCommitment(r); renderSim(r); renderAudit(r.audit, r.rules);
+  renderOverview(r); renderCalendar(); renderPatterns(r); renderResults(r.insights); renderSetups(r); renderPlaybook(r); renderCombos(r.combos); renderDrawdown(r.insights && r.insights.drawdown); renderCommitment(r); renderSim(r); renderTagOlder(r); renderAudit(r.audit, r.rules);
   renderTradeFilters(); renderTrades(); renderTradeTables(r); renderSettings(r);
 }
 
@@ -91,8 +91,8 @@ function renderOverview(r) {
     mixed: `exact from your ledger except ${plural(s.estimated_charge_days, "day")} worked out from your broker's rates`, estimate: "estimated" }[s.charges_source] || "";
   setNum($("netPnl"), s.pnl, "inr"); $("netPnl").className = "hero-num " + cls(s.pnl);
   const heroCard = $("netPnl").closest(".card"); heroCard.classList.toggle("up", s.pnl > 0); heroCard.classList.toggle("down", s.pnl < 0);
-  $("netHint").textContent = `${inr(s.gross)} before ${inr(s.total_charges, false)} in charges${src ? ` (${src})` : ""}`;
-  $("chargeSplit").textContent = chargeLine(s.charges_detail);
+  $("netHint").textContent = `${inr(s.gross)} before ${inr(s.total_charges, false)} in charges`;
+  $("chargeSplit").textContent = [src ? `Charges are ${src}.` : "", chargeLine(s.charges_detail)].filter(Boolean).join(" ");
   setNum($("score"), d.score, "int");
   $("ringBox").setAttribute("aria-label", `Discipline score ${d.score} out of 100, level ${d.level ? d.level.name : ""}`);
   setRing(d.score);
@@ -109,13 +109,33 @@ function renderOverview(r) {
   $("dayboxNote").textContent = last.length ? `Last ${plural(last.length, "trading day")}. Filled means you kept every rule.` : "";
   $("planFacts").innerHTML = [["Days that kept every rule", `${d.clean_days} of ${d.total_days}`], ["Trades that kept every rule", `${d.clean_trades} of ${d.total_trades}`]]
     .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("");
-  $("headline").hidden = !r.headline; $("headlineText").textContent = r.headline || "";
+  renderAction(r); renderHabit(r);
   $("stats").innerHTML = [["Win rate", s.win_rate, `${s.wins} of ${plural(s.trades, "trade")}`, "", "pct"], ["Average win", s.avg_win, "per winning trade", "pos", "inr"], ["Average loss", s.avg_loss, "per losing trade", "neg", "inr"],
     ["Average trade", s.avg_pnl, "after charges", cls(s.avg_pnl), "inr"], ["Profit and loss days", `${s.green_days} / ${s.red_days}`, "up days / down days"]]
     .map(([l, v, h, c, f]) => `<div><div class="note">${l}</div><div class="v ${c || ""}" ${f && v !== null && v !== undefined ? `data-n="${v}" data-f="${f}"` : ""}>${f ? fmtNum(v, f) : v}</div><div class="note">${h}</div></div>`).join("");
   animateNumbers($("stats"), true);
   const key = [r.source, s.trades, s.pnl, chartView].join("|");
   renderChart(key !== renderOverview.key); renderOverview.key = key;
+}
+
+/* The Overview's two side cards: one thing to do, one habit to fix. */
+const STEP_BTN = { tag: `data-tag-open="recent"`, add: `data-step="add"`, review: `data-go="commitSec"`, choose: `data-go="commitSec"` };
+function renderAction(r) {
+  const [now, then] = r.next_steps, A = r.source !== "sample" && r.commitments && r.commitments.active;
+  const [c, l] = A ? COMMIT_BADGE[A.status] || ["", A.status] : [];
+  $("actionCard").innerHTML = `<h2 class="kicker">One thing to do</h2>` + (now
+    ? `<h3>${esc(now.title)}</h3><p class="note">${esc(now.text)}</p><button class="btn" ${STEP_BTN[now.id]}>${esc(now.button)}</button>`
+    : `<h3>You're up to date</h3><p class="note">Nothing to do until you add new trades.</p>`)
+    + (then ? `<p class="note foot">Then: <button class="linkbtn" ${STEP_BTN[then.id]}>${esc(then.title)}</button></p>` : "")
+    + (A ? `<div class="foot"><p class="note">${A.status === "upcoming" ? "Next week's" : "This week's"} commitment: ${esc(A.text)}.</p><div class="btns" style="margin-top:8px;align-items:center"><span class="badge ${c}">${l}</span><button class="linkbtn" data-go="commitSec">Details</button></div></div>` : "");
+}
+function renderHabit(r) {
+  const p = r.patterns.find(x => x.key === r.habit), foot = `<p class="foot"><a class="linkbtn" href="#habitsTab">See every habit</a></p>`;
+  $("habitCard").innerHTML = p
+    ? `<h2 class="kicker">One habit to ${p.conf === "strong" ? "fix" : "watch"}</h2><h3>${esc(p.title)}</h3><span class="amount-l ${cls(p.pnl)}">${inr(p.pnl)}</span>
+       <p class="note">From ${plural(p.count, "trade")}. Won ${pct(p.win_rate)}, against ${pct(p.others_win_rate)} on your others.${p.driven ? ` Mostly one trade: without it, ${inr(p.without_top)}.` : ""}</p>
+       <span class="badge ${p.conf === "strong" ? "strong" : "flag"}">${CONF[p.conf]}</span><button class="btn ghost" data-pattern="${p.key}">See these trades</button>${foot}`
+    : `<h2 class="kicker">One habit to fix</h2><h3>None yet</h3><p class="note">${esc(r.headline || "None of the habits this app checks has lost you money.")}</p>${foot}`;
 }
 
 const COMMIT_BADGE = { kept_so_far: ["good", "Kept so far"], kept: ["good", "Kept"], broken: ["flag", "Broken"], no_trades: ["", "No trades yet"],
@@ -675,6 +695,158 @@ function renderSettings(r) {
 }
 const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
 
+/* ---------- Playbook ---------- */
+function renderPlaybook(r) {
+  const p = r.playbook, few = p.trades < 2 * p.min;
+  const item = s => {
+    groupLists.push({ ids: s.trade_ids, title: s.label });
+    return `<div class="pb-item"><h4>${esc(s.label)}</h4>
+      <div class="habit-num"><span class="amount-l ${cls(s.net)}">${inr(s.net)}</span><span class="note">from ${plural(s.n, "trade")}</span></div>
+      <p class="note">Won ${s.win_rate}%, against ${s.rest_win_rate}% on your other trades. Without its biggest trade: ${inr(s.without_top)}.</p>
+      <p class="note">${esc(s.recent.text)}</p>
+      <button class="linkbtn" data-group="${groupLists.length - 1}">See these trades</button></div>`;
+  };
+  const side = (title, list) => `<article class="card"><h3>${title}</h3>${list.length ? list.map(item).join("") : `<p class="note mt-1">Nothing stands out clearly yet.</p>`}</article>`;
+  $("playbookCards").innerHTML = few
+    ? `<div class="card empty" style="grid-column:1/-1">The playbook needs at least ${2 * p.min} trades to compare one kind with the rest. You have ${p.trades}.</div>`
+    : side("Where you've done better", p.stronger) + side("Where you've done worse", p.weaker);
+  $("playbookNote").textContent = few ? "" : `Checked ${plural(p.checked, "condition")}, so some could stand out by chance. Each one listed has at least ${p.min} trades and isn't mostly one big trade. The same trade can count in more than one.`;
+}
+
+/* ---------- Pre-trade check ----------
+   Looks up your own record for one kind of trade. It has its own click handler because its trades
+   arrive after the page is drawn. */
+let ck = null, ckSeq = 0;
+const ckTimeOk = x => x >= "09:15" && x <= "15:30";
+function openCheck() {
+  const now = new Date(), hm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const ix = report.indices, keep = ck && ix.includes(ck.index);
+  ck = { index: keep ? ck.index : ix[0], type: null, expiry: null, time: ckTimeOk(hm) ? hm : "09:15", out: null };
+  const seg = (name, label, opts) => `<div><span class="lbl" id="ck-${name}">${label}</span><div class="seg" role="group" aria-labelledby="ck-${name}">${opts.map(([v, t]) => `<button type="button" data-ck="${name}" data-val="${esc(v)}">${esc(t)}</button>`).join("")}</div></div>`;
+  $("checkDlg").innerHTML = `<div class="dlg-head"><h2 id="checkTitle">Check a trade</h2>${closeBtn}</div>` + (ix.length ? `
+    <p class="note">Your own record for this kind of trade${report.source === "sample" ? ", using the made-up sample trades" : ""}. It doesn't say whether to take one.</p>
+    <div class="ck-form">
+      ${ix.length <= 2 ? seg("index", "Trading", ix.map(x => [x, x])) : `<label><span class="lbl">Trading</span><select class="field" id="ckIndex">${ix.map(x => `<option ${x === ck.index ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>`}
+      ${seg("type", "Call or put", [["Calls", "Call"], ["Puts", "Put"]])}
+      <label><span class="lbl">Entry time</span><input type="time" class="field" id="ckTime" min="09:15" max="15:30" value="${ck.time}"></label>
+      ${seg("expiry", "Expires today?", [["yes", "Yes"], ["no", "No"]])}
+    </div><div class="ck-out" id="ckOut" aria-live="polite"></div>` : `<p class="mt-1">There are no option trades in this data yet, so there's no record to check. Add a tradebook first.</p>`);
+  $("checkDlg").showModal();
+  if (ix.length) { drawCheck(); $("checkDlg").querySelector('[data-ck="type"]').focus({ preventScroll: true }); }
+}
+function drawCheck() {
+  const val = { index: ck.index, type: ck.type, expiry: ck.expiry === null ? null : ck.expiry ? "yes" : "no" };
+  $("checkDlg").querySelectorAll("[data-ck]").forEach(b => { const on = val[b.dataset.ck] === b.dataset.val; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  runCheck();
+}
+async function runCheck() {
+  const seq = ++ckSeq, box = $("ckOut"), need = [];
+  if (!ck.type) need.push("call or put");
+  if (!ckTimeOk(ck.time)) need.push("a time from 09:15 to 15:30");
+  if (ck.expiry === null) need.push("whether it expires today");
+  if (need.length) { ck.out = null; box.innerHTML = `<p class="note">Pick ${need.length > 1 ? need.slice(0, -1).join(", ") + " and " + need[need.length - 1] : need[0]}.</p>`; return; }
+  const c = await post("/api/check", { index: ck.index, type: ck.type, time: ck.time, expiry: ck.expiry });
+  if (!c || seq !== ckSeq) return;     // a newer pick is already on its way
+  ck.out = c;
+  const r = c.result, exact = c.ladder[0].n;
+  const rem = c.reminders.map(x => `<p class="ck-rem"><span class="badge flag">Your plan</span>${esc(x)}</p>`).join("");
+  const steps = `<ul class="ck-steps" aria-label="How many of your trades match">${c.ladder.map((s, i) => `<li class="${i === c.used ? "used" : ""}"><span>${s.name}${i === c.used ? ", used here" : ""}</span><span>${plural(s.n, "trade")}</span></li>`).join("")}</ul>`;
+  box.innerHTML = rem + (r ? `
+    <h3>${esc(r.label)}</h3>
+    <div class="habit-num"><span class="amount-l ${cls(r.net)}">${inr(r.net)}</span><span class="note">from ${plural(r.n, "trade")}, ${r.win_rate}% won, <span class="nw">${inr(r.avg)}</span> on average</span></div>
+    <p>${esc(r.text)}</p>
+    ${r.text.includes("without it") ? "" : `<p class="note">${r.driven ? `Most of this result is one trade. Without it: <b>${inr(r.without_top)}</b>.` : `Without its biggest trade: ${inr(r.without_top)}.`}</p>`}
+    ${c.used ? `<p class="note mt-1">${exact ? `Only ${plural(exact, "trade")} ${exact === 1 ? "matches" : "match"}` : "None of your trades match"} all four, so this uses a wider group.</p>` : ""}
+    ${steps}<div class="btns" style="margin-top:14px"><button type="button" class="btn ghost" id="ckSee">See these trades</button></div>` : `
+    <h3>Too few to judge</h3><p>You've made ${plural(c.ladder[2].n, "trade")} at this time of day ${c.pick.expiry ? "on expiry day" : "outside expiry day"}, even counting every index and both calls and puts. It takes 10 to say anything useful.</p>${steps}`);
+}
+$("checkBtn").onclick = () => { if (report) openCheck(); };
+$("checkDlg").addEventListener("click", e => {
+  const b = e.target.closest("[data-ck]");
+  if (b) { ck[b.dataset.ck] = b.dataset.ck === "expiry" ? b.dataset.val === "yes" : b.dataset.val; drawCheck(); }
+  else if (e.target.id === "ckSee") { const r = ck.out.result; $("checkDlg").close(); showTrades({ ids: new Set(r.trade_ids), idsTitle: r.label }); }
+});
+$("checkDlg").addEventListener("change", e => {
+  if (e.target.id === "ckTime") ck.time = e.target.value; else if (e.target.id === "ckIndex") ck.index = e.target.value; else return;
+  drawCheck();
+});
+
+/* ---------- One-minute tagging ----------
+   Shows one trade at a time and saves as soon as it has a setup and a mood. The queue from the app
+   leaves out the result; it's looked up and shown only after the trade is tagged. */
+let tq = null;
+const tradeByKey = k => report.trades.find(t => t.note_key === k);
+const tagState = k => { const t = tradeByKey(k); return { key: k, setup: t.setup, mood: t.mood, skipped: !!t.skipped }; };
+function renderTagOlder(r) {
+  const old = r.tagging.older.length;
+  $("tagOlder").hidden = !old;
+  $("tagOlder").innerHTML = `${plural(old, "older trade")} ${old === 1 ? "has" : "have"} no setup or mood. <button class="linkbtn" data-tag-open="older">Tag ${old === 1 ? "it" : "them one at a time"}</button>`;
+}
+function openTagging(mode) {
+  document.querySelectorAll("dialog[open]").forEach(d => d.close());
+  tq = { mode, total: report.tagging[mode].length, tagged: 0, skipped: 0, past: [], setup: null, mood: null, busy: false };
+  drawTagging(); $("tagDlg").showModal(); focusTagging();
+}
+function focusTagging() { const b = $("tagDlg").querySelector("[data-tq-setup]:not([aria-pressed='true']), [data-tq-mood]") || $("tagDlg").querySelector("[data-tag-open],[data-close]"); if (b) b.focus({ preventScroll: true }); }
+function drawTagging() {
+  const c = report.tagging[tq.mode][0], done = tq.tagged + tq.skipped, last = tq.past[tq.past.length - 1];
+  const head = `<div class="dlg-head"><h2 id="tagTitle">Tag your trades</h2>${closeBtn}</div>`;
+  const lastLine = last ? `<span class="tq-last" aria-live="polite">${last.html}</span><button type="button" class="linkbtn" id="tqUndo">Undo</button>` : `<span class="tq-last"></span>`;
+  if (!c) {
+    const older = tq.mode === "recent" ? report.tagging.older.length : 0, sk = report.tagging.skipped.length;
+    $("tagDlg").innerHTML = `${head}<p class="tq-name" style="margin-top:14px">All done</p>
+      <p class="tq-facts">${plural(tq.tagged, "trade")} tagged${tq.skipped ? `, ${tq.skipped} skipped` : ""}. A setup or mood needs 10 trades before its results mean much.</p>
+      <div class="btns" style="margin-top:16px"><button type="button" class="btn" data-close>Close</button>${older ? `<button type="button" class="btn ghost" data-tag-open="older">Tag older trades (${older})</button>` : ""}${sk ? `<button type="button" class="btn ghost" id="tqBack">Bring back skipped (${sk})</button>` : ""}</div>
+      <div class="tq-foot">${lastLine}</div>`;
+    return;
+  }
+  const setup = tq.setup || c.setup, mood = tq.mood || c.mood;
+  const names = [...report.settings.setups]; if (c.setup && !names.includes(c.setup)) names.push(c.setup);
+  const hint = i => i < 9 ? `<kbd aria-hidden="true">${i + 1}</kbd>` : "", dis = tq.busy ? "disabled" : "";
+  const badges = [`<span class="badge">Trade ${c.nth} of the day</span>`, c.expiry_day ? `<span class="badge">Expires that day</span>` : "", c.parts > 1 ? `<span class="badge">Closed in ${c.parts} parts, tagged together</span>` : ""].join("");
+  $("tagDlg").innerHTML = `${head}
+    <div class="tq-prog"><div class="meter" role="meter" aria-label="Trades done" aria-valuemin="0" aria-valuemax="${tq.total}" aria-valuenow="${done}"><div style="animation:none;width:${100 * done / Math.max(1, tq.total)}%"></div></div><span class="note tnum">${Math.min(done + 1, tq.total)} of ${tq.total}</span></div>
+    <p class="tq-name">${esc(c.name)}</p>
+    <p class="tq-facts">${c.direction === "LONG" ? "Bought" : "Sold"} ${c.qty} at ${price(c.avg_entry)}, ${fmtDate(c.entry)}${c.time_known ? " " + fmtTime(c.entry) : ""}</p>
+    <div class="badges">${badges}</div>
+    <p class="tq-q" id="tqQ1">What was the setup?</p>
+    <div class="tq-opts" role="group" aria-labelledby="tqQ1">${names.map((x, i) => `<button type="button" data-tq-setup="${esc(x)}" aria-pressed="${setup === x}" ${dis}>${setup ? "" : hint(i)}${esc(x)}</button>`).join("")}</div>
+    <p class="tq-q" id="tqQ2">How were you feeling?</p>
+    <div class="tq-opts" role="group" aria-labelledby="tqQ2">${Object.entries(report.moods).map(([k, v], i) => `<button type="button" data-tq-mood="${k}" aria-pressed="${mood === k}" ${dis}>${setup ? hint(i) : ""}${esc(v)}</button>`).join("")}<button type="button" class="plain" data-tq-mood="" ${dis || (setup ? "" : `disabled title="Pick a setup first"`)}>Don't remember</button></div>
+    <div class="tq-foot">${lastLine}<button type="button" class="btn ghost" id="tqSkip" ${dis}>Skip trade</button></div>`;
+}
+async function saveTagging(items, past) {
+  if (tq.busy) return; tq.busy = true;
+  $("tagDlg").querySelectorAll("button:not([data-close])").forEach(b => b.disabled = true);
+  const r = await post("/api/tags/quick", { items });
+  tq.busy = false; if (!r) return;               // the error is shown on the page, and nothing was saved
+  render(r); tq.setup = tq.mood = null;
+  if (past) tq.past.push(past);
+  drawTagging(); focusTagging();
+}
+function finishTag(setup, mood) {
+  const c = report.tagging[tq.mode][0], net = c.ids.reduce((a, id) => a + (report.trades.find(t => t.id === id) || { net: 0 }).net, 0);
+  tq.tagged++;
+  const html = `${esc(c.name)}: <b class="${cls(net)}">${inr(net)}</b>. Saved as ${esc(setup)}, ${mood ? esc(report.moods[mood].replace(/^[A-Z](?=[a-z])/, x => x.toLowerCase())) : "mood not recorded"}.`;
+  // "Don't remember" keeps the setup and stops asking about the mood
+  saveTagging(c.keys.map(k => ({ key: k, setup, mood: mood || null, skipped: !mood })), { before: c.keys.map(tagState), kind: "tagged", html });
+}
+$("tagDlg").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b || b.disabled || !tq) return;
+  const c = report.tagging[tq.mode][0], d = b.dataset;
+  if ("tqSetup" in d) { tq.setup = d.tqSetup; const m = tq.mood || c.mood; if (m) finishTag(tq.setup, m); else { drawTagging(); const n = $("tagDlg").querySelector("[data-tq-mood]"); if (n) n.focus({ preventScroll: true }); } }
+  else if ("tqMood" in d) { const s = tq.setup || c.setup; if (s) finishTag(s, d.tqMood); else if (d.tqMood) { tq.mood = d.tqMood; drawTagging(); focusTagging(); } }
+  else if (b.id === "tqSkip") { tq.skipped++; saveTagging(c.keys.map(k => ({ ...tagState(k), skipped: true })), { before: c.keys.map(tagState), kind: "skipped", html: `${esc(c.name)}: skipped.` }); }
+  else if (b.id === "tqUndo") { const p = tq.past.pop(); tq[p.kind]--; saveTagging(p.before); }
+  else if (b.id === "tqBack") { const n = report.tagging.skipped.flatMap(x => x.keys); saveTagging(n.map(k => ({ ...tagState(k), skipped: false }))).then(() => { if (report.tagging.recent.length) tq.mode = "recent"; else if (report.tagging.older.length) tq.mode = "older"; tq.total = report.tagging[tq.mode].length; tq.tagged = tq.skipped = 0; tq.past = []; drawTagging(); focusTagging(); }); }
+});
+$("tagDlg").addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || !/^[1-9]$/.test(e.key) || !tq || tq.busy) return;
+  const c = report.tagging[tq.mode][0]; if (!c) return;
+  const b = $("tagDlg").querySelectorAll(tq.setup || c.setup ? "[data-tq-mood]:not(.plain)" : "[data-tq-setup]")[+e.key - 1];
+  if (b) { e.preventDefault(); b.click(); }
+});
+
 /* ---------- Your files ---------- */
 function renderFiles(r) {
   const files = r.files || { tradebook: [], ledger: [] }, y = { day: "numeric", month: "short", year: "numeric" };
@@ -747,6 +919,8 @@ async function addFiles(list, path) {
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear this data
   filter = blank(); render(last);
   box.hidden = false; box.textContent = lines.join(" ");
+  const nTag = last.tagging.recent.length, added = path === "/api/upload" && last.upload_result.stored;
+  $("impTag").hidden = !(nTag && added); $("impTag").textContent = `Tag ${plural(nTag, "recent trade")}`;
   toast(lines[lines.length - 1]);
 }
 /* ---------- Backup, restore, erase ---------- */
@@ -767,7 +941,7 @@ $("eraseBtn").onclick = async () => {
   if (!confirm("Erase everything?\n\nYour trades, ledgers, notes and settings are deleted from this browser. This can't be undone unless you have a backup.")) return;
   const r = await post("/api/erase"); if (r) { filter = blank(); render(r); toast("Everything was erased."); }
 };
-$("importBtn").onclick = () => { $("impMsg").hidden = true; $("importDlg").showModal(); };
+$("importBtn").onclick = () => { $("impMsg").hidden = true; $("impTag").hidden = true; $("importDlg").showModal(); };
 $("drop").onclick = () => $("fileInput").click();
 $("fileInput").onchange = async e => { const fs = [...e.target.files]; e.target.value = ""; await addFiles(fs, "/api/upload"); };
 ["dragover", "dragleave", "drop"].forEach(n => $("importDlg").addEventListener(n, e => { e.preventDefault(); $("drop").classList.toggle("over", n === "dragover"); if (n === "drop") addFiles([...e.dataTransfer.files], "/api/upload"); }));
@@ -791,6 +965,9 @@ document.addEventListener("click", async e => {
     $("bulkBar").hidden = !picked.size; $("bulkCount").textContent = `${plural(picked.size, "trade")} selected`;
     return;
   }
+  if (e.target.closest('[data-step="add"]')) { $("importBtn").click(); return; }
+  const tOpen = e.target.closest("[data-tag-open]");
+  if (tOpen) { openTagging(tOpen.dataset.tagOpen); return; }
   const sAct = e.target.closest("[data-sim-load],[data-sim-del]");
   if (sAct) {
     const sc = (report.scenarios || []).find(x => x.id === (sAct.dataset.simLoad || sAct.dataset.simDel));
@@ -867,10 +1044,13 @@ function route() {
   Object.keys(SCREENS).forEach(id => $(id).hidden = id !== screen);
   document.querySelectorAll(".nav a").forEach(a => a.dataset.tab === screen ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   $("pageTitle").textContent = SCREENS[screen]; document.title = `${SCREENS[screen]} · TradeMirror`;
-  if (screen === "trades") {
-    const view = el.classList.contains("sub-view") ? target : "allTrades";
-    document.querySelectorAll(".sub-view").forEach(v => v.hidden = v.id !== view);
-    document.querySelectorAll("#tradeSeg button").forEach(b => { const o = b.dataset.go === view; b.classList.toggle("on", o); b.setAttribute("aria-pressed", o); });
+  $("commitSec").hidden = target !== "commitSec";     // opened from the Overview's action card
+  const fold = home && el.closest("details"); if (fold) fold.open = true;
+  const tabs = $(screen).querySelectorAll(".sub-view");
+  if (tabs.length) {                                  // a link to a section opens the tab it's on
+    const view = (el.closest(".sub-view") || tabs[0]).id;
+    tabs.forEach(v => v.hidden = v.id !== view);
+    $(screen).querySelectorAll(".tabs button").forEach(b => { const o = b.dataset.go === view; b.classList.toggle("on", o); b.setAttribute("aria-pressed", o); });
   }
   $("tip").style.display = "none"; if ($("panel").open) $("panel").close();
   if (report && screen !== route.last) {   // opening a screen replays its numbers and chart
@@ -878,9 +1058,10 @@ function route() {
     if (screen === "overview") { renderChart(true); setRing(report.discipline.score, true); }
   }
   route.last = screen;
-  const jump = () => !el || SCREENS[target] || screen === "trades" ? window.scrollTo(0, 0) : el.scrollIntoView({ block: "start" });
+  const jump = () => !home || SCREENS[target] || el.classList.contains("sub-view") ? window.scrollTo(0, 0) : el.scrollIntoView({ block: "start" });
   jump(); setTimeout(jump, 0); // again after the browser's own jump
 }
+$("more").addEventListener("toggle", () => { if ($("more").open && report) { animateNumbers($("more"), true); setRing(report.discipline.score, true); } });
 function go(target) { if (location.hash === "#" + target) route(); else location.hash = target; }
 window.addEventListener("hashchange", route);
 new ResizeObserver(() => { if (report) renderChart(false); }).observe($("chart"));

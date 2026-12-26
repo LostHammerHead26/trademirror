@@ -94,6 +94,7 @@ def attach(trades, tags, history):
     for t in trades:
         tag = tags.get(t.get("note_key")) or {}
         t["setup"] = tag.get("setup") or None
+        t["skipped"] = bool(tag.get("skipped"))
         t["plan"] = plan(t, tag, history)
     return trades
 
@@ -182,6 +183,24 @@ def set_setup(keys, setup):
                 t["setup"] = setup
             else:
                 t.pop("setup", None)
+            if t:
+                tags[k] = t
+            else:
+                tags.pop(k, None)
+        _save(tags)
+
+
+def set_states(states):
+    """Set setup and skipped for several trades: {key: {"setup": str|None, "skipped": bool}}.
+    Stops are kept. Used by one-minute tagging to tag, skip and undo."""
+    with _lock:
+        tags = load()
+        for k, state in states.items():
+            t = {x: v for x, v in (tags.get(k) or {}).items() if x not in ("setup", "skipped")}
+            if state.get("setup"):
+                t["setup"] = state["setup"]
+            if state.get("skipped"):
+                t["skipped"] = True
             if t:
                 tags[k] = t
             else:

@@ -10,3 +10,4 @@ __pycache__/
 *-backup-*.json
 *.csv
 !site/py/sample/sample_tradebook.csv
+!tests/fixtures/tradebook.csv

@@ -12,20 +12,26 @@ import json
 import os
 import re
 import shutil
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import audit
 import combos
 import commitments
+import home
 import insights
 import journal
+import playbook
 import risk
 import simulator
+import tagging
 import uploads
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(HERE, "data")
 SAMPLE_CSV = os.path.join(HERE, "sample", "sample_tradebook.csv")
+SAMPLE_NOTES = os.path.join(HERE, "sample", "sample_notes.json")
+SAMPLE_TAGS = os.path.join(HERE, "sample", "sample_tags.json")
+SAMPLE_DAY = date(2026, 5, 27)     # the sample account is always shown as it stood on this day
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 NOTES_FILE = os.path.join(DATA_DIR, "notes.json")
 MAX_UPLOAD = 10 * 1024 * 1024
@@ -45,7 +51,8 @@ DEFAULT_SETTINGS = {
     "include_late_stops": False,
 }
 
-FRIENDLY = (journal.TradebookError, risk.StopError, commitments.CommitmentError, simulator.ScenarioError)
+FRIENDLY = (journal.TradebookError, risk.StopError, commitments.CommitmentError, simulator.ScenarioError,
+            playbook.CheckError)
 
 
 # ---------------------------------------------------------------- storage
@@ -66,9 +73,36 @@ def _write(path, obj):
     os.replace(tmp, path)
 
 
+def use_own(saving=False):
+    """Point the setup labels at the right file, and say whose trades are shown.
+
+    True when showing the visitor's own trades, False for the sample account.
+
+    Labels put on sample trades live in their own two files, which start as a copy of the ones that
+    come with the app, made the first time one is changed. They never mix with the visitor's own
+    labels and aren't part of a backup."""
+    own = load_settings()["data_source"] == "upload" and uploads.has("tradebook")
+    risk.FILE = os.path.join(DATA_DIR, "trade_tags.json" if own else "sample_tags.json")
+    if not own and not os.path.exists(risk.FILE):
+        if saving:
+            os.makedirs(DATA_DIR, exist_ok=True)
+            shutil.copyfile(SAMPLE_TAGS, risk.FILE)
+        else:
+            risk.FILE = SAMPLE_TAGS
+    return own
+
+
 def load_notes():
-    n = _read(NOTES_FILE, {})
+    if use_own():
+        n = _read(NOTES_FILE, {})
+    else:
+        n = _read(os.path.join(DATA_DIR, "sample_notes.json"), None)
+        n = _read(SAMPLE_NOTES, {}) if n is None else n
     return n if isinstance(n, dict) else {}
+
+
+def _write_notes(notes):
+    _write(NOTES_FILE if use_own() else os.path.join(DATA_DIR, "sample_notes.json"), notes)
 
 
 def save_note(key, mood, text):
@@ -81,8 +115,23 @@ def save_note(key, mood, text):
         notes[key] = {**note, "updated": datetime.now().isoformat(timespec="seconds")}
     else:
         notes.pop(key, None)
-    _write(NOTES_FILE, notes)
+    _write_notes(notes)
     return note
+
+
+def set_moods(moods):
+    """Set the mood on several trades ({key: mood or None}) without touching any written note."""
+    notes = load_notes()
+    for key, mood in moods.items():
+        old = notes.get(key) or {}
+        if (old.get("mood") or None) == (mood or None):
+            continue   # nothing to change
+        note = insights.clean_note(mood, old.get("text"))
+        if note:
+            notes[key] = {**note, "updated": datetime.now().isoformat(timespec="seconds")}
+        else:
+            notes.pop(key, None)
+    _write_notes(notes)
 
 
 def load_settings():
@@ -110,8 +159,8 @@ def _commitment(lead):
 def build_report():
     s = load_settings()
     has_upload = uploads.has("tradebook")
-    source = "upload" if s["data_source"] == "upload" and has_upload else "sample"
-    own = source == "upload"
+    own = use_own()
+    source = "upload" if own else "sample"
     if own:
         fills, skipped = uploads.combined_fills()
     else:
@@ -119,17 +168,19 @@ def build_report():
             fills, skipped = journal.parse_tradebook_bytes(f.read())
     files = uploads.listing()
     ledger = uploads.combined_ledger() if own else None
-    report = journal.analyze(fills, s, datetime.now(IST).date(), None, ledger)
+    report = journal.analyze(fills, s, datetime.now(IST).date() if own else SAMPLE_DAY, None, ledger)
     trades = report["trades"]
     report["has_ledger"] = bool(files["ledger"])
     report["files"] = files
     insights.attach_notes(trades, load_notes())
     risk.attach(trades, risk.load(), s["default_stop_history"])
+    report["tagging"] = tagging.queue(trades)
     report["risk"] = risk.summary(trades, s["include_late_stops"])
     report["by_setup"] = risk.by_setup(trades, s["include_late_stops"])
     report["audit"] = audit.rule_audit(trades, report["rules"])
     insights.rate_habits(report["patterns"], trades)
     report["headline"] = insights.headline(report["patterns"])
+    report["habit"] = (insights.main_habit(report["patterns"]) or {}).get("key")
     report["insights"] = insights.build(report)
     report["combos"] = combos.find(trades)
     for lead in report["combos"]["leads"]:
@@ -138,11 +189,14 @@ def build_report():
             other["commitment"] = _commitment(other)
     report["commitments"] = commitments.view(trades if own else [])
     report["scenarios"] = simulator.saved_view(trades) if own else []
+    report["playbook"] = playbook.build(trades)
+    report["indices"] = playbook.indices(trades)
     report["moods"] = insights.MOODS
     report["discipline"] = audit.discipline(trades)
     report["discipline"]["level"] = audit.level(report["discipline"]["score"])
     report["milestones"] = audit.milestones(trades, report["discipline"])
     report.update({"settings": s, "source": source, "has_upload": has_upload, "skipped_rows": skipped})
+    report["next_steps"] = home.steps(report)
     return report
 
 
@@ -307,7 +361,35 @@ def _set_setup(incoming):
         raise journal.TradebookError("Pick at least one trade first.")
     if setup is not None and setup not in load_settings()["setups"]:
         raise journal.TradebookError("That setup isn't in your list. Add it in Settings first.")
+    use_own(saving=True)
     risk.set_setup(keys, setup)
+
+
+def tag_trades(items, trades, setups):
+    """Tag, skip or undo from one-minute tagging. Everything is checked before anything is saved."""
+    known = {t["note_key"]: t for t in trades}
+    if not isinstance(items, list) or not 0 < len(items) <= 2000:
+        raise journal.TradebookError("Pick at least one trade first.")
+    states, moods = {}, {}
+    for i in items:
+        t = known.get(i.get("key")) if isinstance(i, dict) and isinstance(i.get("key"), str) else None
+        if not t:
+            raise journal.TradebookError("That trade couldn't be found. Reload the page and try again.")
+        setup, mood = i.get("setup") or None, i.get("mood") or None
+        if setup is not None and setup not in setups and setup != t.get("setup"):
+            raise journal.TradebookError("That setup isn't in your list. Add it in Settings first.")
+        if mood is not None and mood not in insights.MOODS:
+            raise journal.TradebookError("Pick one of the moods shown.")
+        states[t["note_key"]] = {"setup": setup, "skipped": bool(i.get("skipped"))}
+        moods[t["note_key"]] = mood
+    use_own(saving=True)
+    risk.set_states(states)
+    set_moods(moods)
+
+
+def _check(incoming):
+    r = build_report()
+    return playbook.check(r["trades"], incoming, r["rules"], r["commitments"]["active"])
 
 
 def _set_stop(incoming):
@@ -315,6 +397,7 @@ def _set_stop(incoming):
     trade = next((t for t in build_report()["trades"] if t.get("note_key") == key), None)
     if not trade:
         raise journal.TradebookError("That trade couldn't be found. Reload the page and try again.")
+    use_own(saving=True)
     risk.set_stop(key, trade, incoming.get("stop"))
 
 
@@ -329,6 +412,7 @@ CHANGES = {
     "/api/settings": update_settings,
     "/api/files/remove": lambda i: uploads.remove(str(i.get("id") or "")),
     "/api/note": lambda i: save_note(i.get("key"), i.get("mood"), i.get("text")),
+    "/api/tags/quick": lambda i: tag_trades(i.get("items"), build_report()["trades"], load_settings()["setups"]),
     "/api/tags/setup": _set_setup,
     "/api/tags/stop": _set_stop,
     "/api/commitment/create": lambda i: commitments.create(i.get("kind"), i.get("params"), i.get("week")),
@@ -350,6 +434,8 @@ def _route(path, body, name):
         return add_file("tradebook", body, name)
     if path == "/api/upload-ledger":
         return add_file("ledger", body, name)
+    if path == "/api/check":
+        return _check(_json(body))
     if path == "/api/simulate":
         return simulator.simulate(build_report()["trades"], _json(body).get("rules"))
     if path == "/api/backup":

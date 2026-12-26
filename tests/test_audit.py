@@ -17,7 +17,7 @@ import audit  # noqa: E402
 import journal  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SAMPLE = os.path.join(ROOT, "site", "py", "sample", "sample_tradebook.csv")
+SAMPLE = os.path.join(ROOT, "tests", "fixtures", "tradebook.csv")
 RULES = {"max_trades": 4, "daily_loss": 1500, "cool_off": 15, "no_expiry": False}
 SETTINGS = {"max_trades_per_day": 4, "daily_loss_limit": 1500, "revenge_window_minutes": 15,
             "no_expiry": False, "charges_per_fill": 19}

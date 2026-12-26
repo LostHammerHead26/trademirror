@@ -21,7 +21,7 @@ from audit import z_test
 from insights import TIME_SLOTS, WEEKDAYS, _minutes, _option_type, _underlying
 
 MIN_TRADES = 10
-LEAD_Z = 1.645          # one-direction 95%; loosened from 1.96 at your request (20 Dec 2026)
+LEAD_Z = 1.645          # one-direction 95%, so leads appear a little sooner than at 1.96
 MAX_SHOWN = 3
 SAME_TRADES = 0.6
 

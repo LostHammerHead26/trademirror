@@ -428,13 +428,18 @@ def rate_habits(patterns, trades):
     return patterns
 
 
+def main_habit(patterns):
+    """The costliest habit with enough trades to judge: strong evidence first, then the biggest loss. Or None."""
+    judged = [p for p in patterns if p["count"] and p["pnl"] < 0 and p["conf"] != "early"]
+    return min(judged, key=lambda p: (p["conf"] != "strong", p["pnl"])) if judged else None
+
+
 def headline(patterns):
     """The habit that cost the most, judged with evidence. A habit seen on fewer than 10 trades is never
     called your costliest; if that's all there is, the headline says it's too early."""
     costly = [p for p in patterns if p["count"] and p["pnl"] < 0]
-    judged = [p for p in costly if p["conf"] != "early"]
-    if judged:
-        p = min(judged, key=lambda p: (p["conf"] != "strong", p["pnl"]))
+    p = main_habit(patterns)
+    if p:
         sure = "strong evidence" if p["conf"] == "strong" else "leaning, not proven yet"
         text = (f"Your costliest habit is “{p['title'].lower()}”: {_plural(p['count'], 'trade')} netting {inr(p['pnl'])}, "
                 f"won {pct_or_dash(p['win_rate'])} against {pct_or_dash(p['others_win_rate'])} on your other trades ({sure}). "

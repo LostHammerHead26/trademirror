@@ -15,7 +15,7 @@ import risk  # noqa: E402
 import uploads  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SAMPLE = os.path.join(ROOT, "site", "py", "sample", "sample_tradebook.csv")
+SAMPLE = os.path.join(ROOT, "tests", "fixtures", "tradebook.csv")
 SETTINGS = {"max_trades_per_day": 4, "daily_loss_limit": 1500, "revenge_window_minutes": 15, "no_expiry": False}
 
 

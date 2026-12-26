@@ -85,6 +85,7 @@
   .page-head .sub { margin-top: 3px; }
   .data-ctl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   section { scroll-margin-top: 20px; }
+  .sub-view, .screen { scroll-margin-top: 3000px !important; }   /* the browser's own jump to a tab lands at the top of the page */
   .stack { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
   .stack > .wide-gap { margin-top: 18px; }
   .sec-head { margin-bottom: 14px; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px 20px; flex-wrap: wrap; }
@@ -150,12 +151,30 @@
   @keyframes drift { to { transform: translate(90px, 40px) scale(1.12); } }
   .hero-num { font-size: clamp(44px, 6vw, 68px); line-height: 1.04; font-weight: 720; letter-spacing: -.045em; margin: 4px 0 6px; }
   .chart { height: 250px; margin-top: 16px; position: relative; }
+  @media (min-width: 1000px) {   /* fill the card, so it lines up with the two cards beside it */
+    .hero > .card:first-child { display: flex; flex-direction: column; }
+    .hero .chart { flex: 1 0 250px; height: auto; min-height: 250px; }
+    .hero .chart svg { position: absolute; inset: 0; }
+  }
   .chart svg { display: block; width: 100%; height: 100%; overflow: visible; touch-action: pan-y; cursor: pointer; }
   .chart text { font-size: 11.5px; fill: var(--muted); font-variant-numeric: tabular-nums; }
   .chart .endlab { fill: var(--ink); font-weight: 620; }
   .key { display: flex; gap: 6px 16px; flex-wrap: wrap; margin-top: 10px; color: var(--muted); font-size: 12.5px; }
   .key span { display: inline-flex; align-items: center; gap: 6px; }
   .key i { width: 9px; height: 9px; border-radius: 50%; background: var(--flag); }
+  .next { display: grid; gap: 18px; grid-template-rows: auto 1fr; }
+  .next .card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  .next h3 { font-size: 18px; line-height: 1.3; margin-top: 4px; text-wrap: balance; }
+  .next .btn { margin-top: 10px; }
+  .next .foot { margin-top: auto; padding-top: 12px; width: 100%; }
+  .next .kicker { font-size: 13px; font-weight: 600; color: var(--muted); }
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) 292px; gap: 18px; align-items: start; }
+  #more > summary { display: flex; justify-content: space-between; align-items: center; gap: 14px; cursor: pointer; list-style: none; padding-top: 16px; padding-bottom: 16px; }
+  #more > summary::-webkit-details-marker { display: none; }
+  #more > summary .note { display: block; }
+  #more > summary .icon { color: var(--muted); flex: none; transition: transform .2s var(--ease); }
+  #more[open] > summary .icon { transform: rotate(90deg); }
+  #more[open] > summary { margin-bottom: 18px; }
   .plan { display: flex; flex-direction: column; }
   .ring-row { display: flex; align-items: center; gap: 18px; margin-top: 14px; }
   .ring { width: 104px; height: 104px; flex: none; position: relative; }
@@ -264,6 +283,51 @@
   .combo .vs b { white-space: nowrap; font-variant-numeric: tabular-nums; }
   .combo .vs span { color: var(--muted); }
   .combo .vs .me span { color: var(--ink); font-weight: 560; }
+
+  /* ---------- Playbook and pre-trade check ---------- */
+  .pb-item { padding: 16px 0; border-top: 1px solid var(--line); }
+  .pb-item:first-of-type { margin-top: 10px; }
+  .pb-item:last-child { padding-bottom: 0; }
+  .pb-item h4 { margin: 0; font-size: 15px; font-weight: 620; line-height: 1.35; }
+  .pb-item .habit-num { margin: 4px 0 2px; }
+  .pb-item .linkbtn { margin-top: 6px; }
+  #checkDlg { width: min(560px, calc(100vw - 24px)); max-height: 92dvh; border-radius: 18px; padding: 22px; overflow-y: auto; }
+  .ck-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; margin: 14px 0 18px; }
+  .ck-form .lbl { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  .ck-form .seg { display: flex; }
+  .ck-form .seg button { flex: 1; min-height: 38px; padding: 5px 8px; }
+  .ck-form .field { width: 100%; min-height: 44px; }
+  .ck-out { border-top: 1px solid var(--line); padding-top: 16px; min-height: 230px; }
+  .ck-out h3 { margin-bottom: 4px; }
+  .ck-out .habit-num, .pb-item .habit-num { flex-wrap: wrap; }
+  .amount-l, .nw { white-space: nowrap; }   /* a minus sign must never be split from its number */
+  .ck-rem { padding: 10px 12px; margin: 0 0 14px; border-radius: var(--r-s); background: var(--soft); }
+  .ck-rem .badge { margin-right: 6px; }
+  .ck-steps { margin: 14px 0 0; padding: 0; list-style: none; font-size: 13px; }
+  .ck-steps li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 10px; border-radius: 8px; color: var(--muted); }
+  .ck-steps li.used { background: var(--accent-soft); color: var(--ink); font-weight: 560; }
+
+  /* ---------- One-minute tagging ---------- */
+  #tagDlg { width: min(520px, calc(100vw - 24px)); max-height: 92dvh; border-radius: 18px; padding: 22px; overflow-y: auto; }
+  .tq-prog { display: flex; align-items: center; gap: 12px; margin: 10px 0 18px; }
+  .tq-prog .meter { flex: 1; margin: 0; }
+  .tq-name { font-size: 22px; font-weight: 680; letter-spacing: -.02em; line-height: 1.25; }
+  .tq-facts { color: var(--muted); margin: 3px 0 8px; }
+  .tq-q { font-weight: 620; margin: 18px 0 9px; }
+  .tq-opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .tq-opts button { min-height: 46px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); font-weight: 580; overflow-wrap: anywhere; line-height: 1.25; transition: border-color .15s, background .15s, transform .15s var(--ease); }
+  .tq-opts button:not(:disabled):hover { border-color: var(--accent); }
+  .tq-opts button:active { transform: scale(.97); }
+  .tq-opts button[aria-pressed="true"] { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
+  .tq-opts button:disabled { opacity: .45; cursor: not-allowed; }
+  .tq-opts button.plain { background: none; color: var(--muted); }
+  .tq-opts kbd { font: inherit; font-size: 11px; opacity: .6; margin-right: 6px; }
+  .tq-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--line); min-height: 52px; }
+  #tagDlg .tq-foot { position: sticky; bottom: -22px; margin-bottom: -22px; background: var(--surface); padding-bottom: 18px; }   /* the result stays in view on a phone */
+  .tq-last { font-size: 13px; color: var(--muted); }
+  .tq-last b { white-space: nowrap; }
+  @media (hover: none), (max-width: 600px) { .tq-opts kbd { display: none; } }
+  @media (max-width: 420px) { .tq-opts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
   /* ---------- Setups and stops ---------- */
   .bulk { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; padding: 10px 14px; margin-bottom: 12px; border-radius: var(--r-s); background: var(--accent-soft); }
@@ -438,7 +502,9 @@
 
   /* ---------- Smaller screens ---------- */
   @media (max-width: 1100px) {
-    .hero, .calwrap { grid-template-columns: minmax(0, 1fr); }
+    .hero, .calwrap, .split { grid-template-columns: minmax(0, 1fr); }
+    .next { display: contents; }
+    #actionCard { order: -1; }   /* on a phone, what to do comes before the chart */
     .dayboxes { grid-template-columns: repeat(20, 1fr); }
     .plan .linkbtn { margin-top: 0; }
     .stats { grid-template-columns: repeat(6, minmax(0, 1fr)); }
@@ -466,7 +532,8 @@
   @media (max-width: 600px) {
     .card { padding: 18px 16px; }
     .data-ctl { width: 100%; }
-    .data-ctl .seg { flex: 1; }
+    .data-ctl .seg { flex: 1 1 100%; }
+    .data-ctl > .btn { flex: 1; }
     .data-ctl .seg button { flex: 1; padding: 5px 8px; }
     .chart { height: 210px; }
     .dayboxes { grid-template-columns: repeat(10, 1fr); }
@@ -537,6 +604,7 @@
           <button data-src="sample">Sample</button>
           <button data-src="upload">My trades</button>
         </div>
+        <button class="btn ghost" id="checkBtn">Check a trade</button>
         <button class="btn" id="importBtn">Add file</button>
       </div>
     </header>
@@ -552,7 +620,6 @@
               <h2>Net P&amp;L after charges</h2>
               <div class="hero-num" id="netPnl">–</div>
               <p class="note" id="netHint"></p>
-              <p class="note" id="chargeSplit"></p>
             </div>
             <div class="seg" id="chartSeg" role="group" aria-label="Chart view">
               <button data-view="total" class="on">Running total</button>
@@ -562,6 +629,40 @@
           <div class="chart" id="chart"></div>
           <div class="key"><span><i></i>Day you broke one of your rules</span><span id="ddKey" hidden><i style="border-radius:2px;background:color-mix(in srgb, var(--neg) 35%, transparent)"></i>Largest drawdown</span><span>Click a day to see its trades</span></div>
         </section>
+        <div class="next">
+          <section class="card" id="actionCard" aria-live="polite"></section>
+          <section class="card" id="habitCard"></section>
+        </div>
+      </div>
+      <section class="card" id="commitSec" hidden>
+        <div class="row-top"><div><h2 id="commitTitle">One commitment a week</h2><p class="sub" id="commitSub">Pick one thing to hold yourself to for a trading week, Monday to Friday. Only trades entered after you save it count.</p></div><span id="commitBadge"></span></div>
+        <div id="commitBody"></div>
+        <form id="commitForm" class="commit-form" hidden>
+          <div class="plan-row">
+            <label>Commitment<select class="field" id="cKind"></select></label>
+            <span id="cParams" class="plan-row" style="margin:0"></span>
+          </div>
+          <div class="plan-row">
+            <span class="seg" id="cWeek" role="group" aria-label="Which week"><button type="button" data-week-pick="current">This week</button><button type="button" data-week-pick="next">Next week</button></span>
+            <button class="btn">Save commitment</button><button type="button" class="btn ghost" id="cCancel" hidden>Cancel</button>
+          </div>
+          <p class="note mt-1" id="cNote"></p>
+        </form>
+        <details class="commit-history" id="commitHistory" hidden><summary class="note">Past commitments</summary><div id="commitPast"></div></details>
+      </section>
+      <details id="more">
+        <summary class="card"><span><b>More</b><span class="note">Key numbers, discipline score, drawdown, calendar and milestones</span></span><svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></summary>
+        <div class="stack">
+      <div class="split">
+        <div class="stack">
+      <section class="card stats" id="stats" aria-label="Key numbers"></section>
+      <p class="note" id="chargeSplit"></p>
+      <section class="card" id="ddCard">
+        <div class="row-top"><div><h2>Drawdown</h2><p class="sub">How far your running net P&amp;L has fallen from a peak.</p></div><span id="ddBadge"></span></div>
+        <div class="dd" id="ddBody"></div>
+        <p class="note mt-1">Based on each day's closing total (net after charges, booked on the day a trade closed), starting from ₹0 before your first trade. Shown in rupees only, because the app doesn't know your trading capital.</p>
+      </section>
+        </div>
         <section class="card plan">
           <h2>Did you keep to your plan?</h2>
           <div class="ring-row">
@@ -578,32 +679,6 @@
           <a class="linkbtn" href="#breaksSec">See your rule breaks</a>
         </section>
       </div>
-      <section class="card" id="commitSec">
-        <div class="row-top"><div><h2 id="commitTitle">One commitment a week</h2><p class="sub" id="commitSub">Pick one thing to hold yourself to for a trading week, Monday to Friday. Only trades entered after you save it count.</p></div><span id="commitBadge"></span></div>
-        <div id="commitBody"></div>
-        <form id="commitForm" class="commit-form" hidden>
-          <div class="plan-row">
-            <label>Commitment<select class="field" id="cKind"></select></label>
-            <span id="cParams" class="plan-row" style="margin:0"></span>
-          </div>
-          <div class="plan-row">
-            <span class="seg" id="cWeek" role="group" aria-label="Which week"><button type="button" data-week-pick="current">This week</button><button type="button" data-week-pick="next">Next week</button></span>
-            <button class="btn">Save commitment</button><button type="button" class="btn ghost" id="cCancel" hidden>Cancel</button>
-          </div>
-          <p class="note mt-1" id="cNote"></p>
-        </form>
-        <details class="commit-history" id="commitHistory" hidden><summary class="note">Past commitments</summary><div id="commitPast"></div></details>
-      </section>
-      <div class="coach" id="headline" hidden>
-        <svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>
-        <div><p id="headlineText"></p><a class="linkbtn" href="#patterns">See what each habit cost</a></div>
-      </div>
-      <section class="card stats" id="stats" aria-label="Key numbers"></section>
-      <section class="card" id="ddCard">
-        <div class="row-top"><div><h2>Drawdown</h2><p class="sub">How far your running net P&amp;L has fallen from a peak.</p></div><span id="ddBadge"></span></div>
-        <div class="dd" id="ddBody"></div>
-        <p class="note mt-1">Based on each day's closing total (net after charges, booked on the day a trade closed), starting from ₹0 before your first trade. Shown in rupees only, because the app doesn't know your trading capital.</p>
-      </section>
       <div class="calwrap">
         <section class="card" id="calendar">
           <div class="cal-head">
@@ -621,31 +696,33 @@
         <div class="row-top"><div><h2>Milestones</h2><p class="sub">Earned only by sticking to your plan. Never for profit, and never for trading more.</p></div><span class="note" id="msCount"></span></div>
         <div class="ms-grid" id="milestones"></div>
       </section>
+        </div>
+      </details>
     </div>
 
     <!-- ===== Patterns ===== -->
     <div class="screen stack" id="patterns" hidden>
-      <section>
-        <div class="sec-head"><div><h2>What your habits cost</h2>
-          <p class="sub">The net result of the trades that match each habit. One trade can match several, so don't add these together.</p></div></div>
-        <div class="two habits" id="patternCards"></div>
+      <div class="tools"><div class="seg tabs" role="group" aria-label="Patterns view">
+        <button data-go="playbookTab">Playbook</button><button data-go="habitsTab">Habits and rules</button><button data-go="exploreTab">Explore</button>
+      </div></div>
+      <div id="playbookTab" class="sub-view stack">
+      <section id="playbook">
+        <div class="sec-head"><div><h2>Playbook</h2>
+          <p class="sub">Where you've clearly done better or worse than on your other trades. A record of the past, not a prediction.</p></div></div>
+        <div class="two" id="playbookCards"></div>
+        <p class="note mt-1" id="playbookNote"></p>
       </section>
       <section id="setupsSec" class="wide-gap">
         <div class="sec-head"><div><h2>Setups and planned risk</h2>
           <p class="sub" id="tagCount"></p></div><a class="linkbtn" href="#setupSettings">Setups and default stop</a></div>
         <div class="two" id="setupCards"></div>
       </section>
-      <section id="combos" class="wide-gap">
-        <div class="sec-head"><div><h2>Combined patterns</h2>
-          <p class="sub">Where two conditions together explain your results better than either alone. These are leads to test, not proof: many combinations are checked, so some will look striking by chance.</p></div></div>
-        <div class="combo-grid" id="comboCards"></div>
-        <p class="note mt-1" id="comboNote"></p>
-      </section>
-      <section id="results" class="wide-gap">
-        <div class="sec-head"><div><h2>Where your results come from</h2>
-          <p class="sub" id="splitsNote">Your trades split different ways. Groups with fewer than 10 trades are too few to judge. Click a group to see its trades.</p></div></div>
-        <div class="facts-grid" id="factCards"></div>
-        <div class="two" id="splitCards"></div>
+      </div>
+      <div id="habitsTab" class="sub-view stack" hidden>
+      <section>
+        <div class="sec-head"><div><h2>What your habits cost</h2>
+          <p class="sub">The net result of the trades that match each habit. One trade can match several, so don't add these together.</p></div></div>
+        <div class="two habits" id="patternCards"></div>
       </section>
       <section id="audit" class="wide-gap">
         <div class="sec-head"><div><h2>Rule audit</h2></div><a class="linkbtn" href="#rulesSec">Change my rules</a></div>
@@ -672,11 +749,26 @@
         </div>
         <div class="card mt-1" id="simSaved" style="margin-top:18px"></div>
       </section>
+      </div>
+      <div id="exploreTab" class="sub-view stack" hidden>
+      <section id="combos">
+        <div class="sec-head"><div><h2>Combined patterns</h2>
+          <p class="sub">Where two conditions together explain your results better than either alone. These are leads to test, not proof: many combinations are checked, so some will look striking by chance.</p></div></div>
+        <div class="combo-grid" id="comboCards"></div>
+        <p class="note mt-1" id="comboNote"></p>
+      </section>
+      <section id="results" class="wide-gap">
+        <div class="sec-head"><div><h2>Where your results come from</h2>
+          <p class="sub" id="splitsNote">Your trades split different ways. Groups with fewer than 10 trades are too few to judge. Click a group to see its trades.</p></div></div>
+        <div class="facts-grid" id="factCards"></div>
+        <div class="two" id="splitCards"></div>
+      </section>
+      </div>
     </div>
 
     <!-- ===== Trades ===== -->
     <div class="screen" id="trades" hidden>
-      <div class="tools"><div class="seg" id="tradeSeg" role="group" aria-label="Trades view">
+      <div class="tools"><div class="seg tabs" id="tradeSeg" role="group" aria-label="Trades view">
         <button data-go="allTrades">All trades</button><button data-go="byDay">By day</button>
         <button data-go="breaksSec">Rule breaks</button><button data-go="positionsSec">Positions</button>
       </div></div>
@@ -690,6 +782,7 @@
           <select class="field" id="fSetup" aria-label="Setup"></select>
           <button class="btn ghost" id="clearFilter" hidden>Clear filters</button>
         </div>
+        <p class="note" id="tagOlder" style="margin-bottom:12px" hidden></p>
         <div class="msg" id="oddNote" style="background:var(--flag-soft);color:var(--flag-ink)" hidden></div>
         <div class="sumline" id="filterNote" aria-live="polite"></div>
         <div class="bulk" id="bulkBar" hidden><b id="bulkCount"></b><select class="field" id="bulkSetup" aria-label="Setup for the selected trades"></select><button class="btn" id="bulkApply">Set setup</button><button class="btn ghost" id="bulkClear">Clear selection</button></div>
@@ -754,16 +847,19 @@
       </section>
     </div>
 
-    <footer class="foot" id="footNote"></footer>
+    <footer class="foot"><span id="footNote"></span> <a href="case-study.html">How it was designed</a></footer>
   </main>
 </div>
 
 <dialog id="panel" aria-label="Details"></dialog>
+<dialog id="checkDlg" aria-labelledby="checkTitle"></dialog>
+<dialog id="tagDlg" aria-labelledby="tagTitle"></dialog>
 <dialog id="importDlg" aria-labelledby="impTitle">
   <div class="dlg-head"><h2 id="impTitle">Your files</h2><button class="btn ghost icon-only" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
   <p class="sub">Each tradebook you add joins your history; trades already saved are skipped. Your files stay in this browser.</p>
   <button class="drop" id="drop"><b>Add tradebooks: choose files, or drop them here</b><span class="note">Excel or CSV from your broker: today's, a week's or a whole year's.</span></button>
   <div class="msg ok" id="impMsg" role="status" hidden></div>
+  <button class="btn" id="impTag" data-tag-open="recent" style="margin:-6px 0 18px" hidden></button>
   <h3>Tradebooks</h3><div class="files" id="tbList"></div>
   <div class="row-top" style="margin-top:22px;align-items:center"><h3>Ledgers, for exact charges</h3><button class="btn ghost" id="ledgerBtn">Add ledger</button></div>
   <p class="note" id="ledgerText" style="margin-top:4px"></p>
@@ -774,6 +870,6 @@
 <div id="tip"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script src="app.js"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>

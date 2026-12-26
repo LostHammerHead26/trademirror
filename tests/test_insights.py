@@ -140,7 +140,7 @@ class SavingNotes(unittest.TestCase):
         from unittest import mock
         import web
         self.app, self.dir = web, tempfile.mkdtemp()
-        self.patch = mock.patch.multiple(web, DATA_DIR=self.dir, NOTES_FILE=os.path.join(self.dir, "notes.json"))
+        self.patch = mock.patch.multiple(web, DATA_DIR=self.dir, NOTES_FILE=os.path.join(self.dir, "notes.json"), use_own=lambda saving=False: True)
         self.patch.start()
 
     def tearDown(self):

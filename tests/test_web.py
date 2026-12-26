@@ -19,7 +19,7 @@ import simulator  # noqa: E402
 import uploads  # noqa: E402
 import web  # noqa: E402
 
-with open(web.SAMPLE_CSV, "rb") as f:
+with open(os.path.join(ROOT, "tests", "fixtures", "tradebook.csv"), "rb") as f:
     SAMPLE = f.read()
 LEDGER = b"Date,Narration,Debit,Credit\n10-11-2026,Derivative obligation,0,50\n"
 
@@ -56,10 +56,77 @@ class Browser(unittest.TestCase):
         return json.loads(text)["error"]
 
 
+class SampleAccount(Browser):
+    CASE = os.path.join(ROOT, "site", "case-study.html")
+
+    def test_the_case_study_quotes_the_sample_correctly(self):
+        r = self.ok("/api/report")
+        soon = next(p for p in r["patterns"] if p["key"] == "revenge")
+        with open(self.CASE, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn(f"up ₹{round(r['summary']['pnl']):,} after", text)
+        self.assertIn(f"lost ₹{round(-soon['pnl']):,} on {soon['count']} trades", text)
+        self.assertIn(f"{len(r['trades'])} invented trades", text)
+
+    def test_it_comes_with_labels_and_a_few_left_to_try(self):
+        r = self.ok("/api/report")
+        self.assertEqual(len(r["tagging"]["recent"]), 6)
+        self.assertEqual(r["next_steps"][0]["id"], "tag")
+        self.assertTrue(r["playbook"])
+
+    def test_labels_on_the_sample_never_reach_your_own(self):
+        key = self.ok("/api/report")["tagging"]["recent"][0]["keys"][0]
+        r = self.ok("/api/tags/quick", {"items": [{"key": key, "setup": "Pullback", "mood": "calm"}]})
+        self.assertEqual(len(r["tagging"]["recent"]), 5)
+        self.assertEqual(self.ok("/api/backup")["files"], {})
+        r = self.ok("/api/upload", SAMPLE, "mine.csv")
+        self.assertEqual((r["source"], [t for t in r["trades"] if t["setup"] or t["mood"]]), ("upload", []))
+        mine = r["tagging"]["recent"][0]["keys"][0]
+        self.ok("/api/tags/quick", {"items": [{"key": mine, "setup": "Range", "mood": "bored"}]})
+        r = self.ok("/api/settings", {"data_source": "sample"})
+        self.assertEqual(len(r["tagging"]["recent"]), 5)       # the earlier sample label is still there
+        r = self.ok("/api/settings", {"data_source": "upload"})
+        self.assertEqual([(t["setup"], t["mood"]) for t in r["trades"] if t["note_key"] == mine], [("Range", "bored")])
+
+    def test_undo_and_clearing_a_label_that_came_with_the_sample(self):
+        r = self.ok("/api/report")
+        key = r["tagging"]["recent"][0]["keys"][0]
+        self.ok("/api/tags/quick", {"items": [{"key": key, "setup": "Range", "mood": "calm"}]})
+        self.assertEqual(len(self.ok("/api/tags/quick", {"items": [{"key": key}]})["tagging"]["recent"]), 6)
+        t = next(t for t in r["trades"] if t["setup"] and t["mood"])
+        self.ok("/api/tags/setup", {"keys": [t["note_key"]], "setup": None})
+        r = self.ok("/api/note", {"key": t["note_key"], "mood": None, "text": ""})
+        t = next(x for x in r["trades"] if x["note_key"] == t["note_key"])
+        self.assertEqual((t["setup"], t["mood"]), (None, None))
+
+
+class SavedBeforeTheUpdate(Browser):
+    def test_an_earlier_visitor_keeps_everything(self):
+        """Files exactly as the 21 December version saved them."""
+        r = self.ok("/api/upload", SAMPLE, "mine.csv")
+        key = r["trades"][0]["note_key"]
+        self.ok("/api/note", {"key": key, "mood": "calm", "text": "Waited"})
+        self.ok("/api/tags/setup", {"keys": [key], "setup": "Range"})
+        self.assertEqual(set(os.listdir(self.dir)) - {"sample_tags.json"},
+                         {"settings.json", "notes.json", "trade_tags.json", "uploads.json", "uploads"})
+        t = self.ok("/api/report")["trades"][0]
+        self.assertEqual((t["mood"], t["note"], t["setup"]), ("calm", "Waited", "Range"))
+
+
+class Check(Browser):
+    def test_check_and_bad_input(self):
+        pick = {"index": "NIFTY", "type": "Puts", "time": "14:14", "expiry": False}
+        r = self.ok("/api/check", pick)
+        self.assertEqual([s["n"] for s in r["ladder"]], [5, 11, 17])
+        self.assertTrue(self.refused("/api/check", {**pick, "time": "nope"}))
+        self.assertTrue(self.refused("/api/tags/quick", {"items": [{"key": "missing"}]}))
+        self.assertTrue(self.refused("/api/tags/quick", {}))
+
+
 class Requests(Browser):
     def test_first_visit_shows_the_sample(self):
         r = self.ok("/api/report")
-        self.assertEqual((r["source"], r["has_upload"], len(r["trades"])), ("sample", False, 96))
+        self.assertEqual((r["source"], r["has_upload"], len(r["trades"])), ("sample", False, 209))
 
     def test_upload_then_note_tag_stop_and_settings(self):
         r = self.ok("/api/upload", SAMPLE, "mine.csv")

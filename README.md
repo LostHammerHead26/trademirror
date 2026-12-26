@@ -3,6 +3,13 @@
 A private trade journal for F&O traders. Add the tradebook you download from your broker and see your results
 after charges, the habits that cost you money, and how well you keep to your own rules.
 
+[Open TradeMirror](https://losthammerhead26.github.io/trademirror/) ·
+[Read how it was designed](https://losthammerhead26.github.io/trademirror/case-study.html)
+
+- **One-minute tagging:** two taps per trade. The result stays hidden until you've answered, so it can't sway you.
+- **Playbook:** where you've clearly done better or worse than on your other trades.
+- **Check a trade:** your own record for a kind of trade before you take one, or "too few to judge".
+
 It describes your past trades only. It is not investment advice, and it can't place, change or cancel orders.
 
 ## Your data stays with you
@@ -32,5 +39,8 @@ Then open http://localhost:8600. Run the tests with `python3 -m unittest discove
   - `index.html`, `app.js`: the pages
   - `worker.js`: runs the Python code in the background and saves to browser storage
   - `py/web.py`: answers the page's requests; the other files in `py/` do the calculations
-- `sample/make_sample.py`: creates the made-up sample trades
+  - `py/sample/`: the made-up sample account and its labels
+  - `case-study.html`: how it was designed
 - `tests/`: automated checks, using made-up trades only
+
+When you change anything in `site/`, raise the `?v=` number in `index.html` and `app.js`.

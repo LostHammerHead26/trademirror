@@ -1,7 +1,9 @@
 /* Runs the Python calculations in the background, inside this browser.
    Your data lives in the browser's own storage (IndexedDB) and is never sent anywhere. */
 const ENGINE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
-const MODULES = ["journal", "audit", "insights", "combos", "commitments", "risk", "simulator", "uploads", "web"];
+// The page asks for this file as worker.js?v=2, and the files below carry the same number, so a browser never
+// mixes saved copies from two versions. Raise it in index.html and app.js with each update.
+const MODULES = ["journal", "audit", "insights", "combos", "commitments", "risk", "simulator", "uploads", "tagging", "playbook", "home", "web"];
 
 let py, handle;
 
@@ -16,8 +18,8 @@ async function start() {
     if (!r.ok) throw new Error(`${f}: ${r.status}`);
     return new Uint8Array(await r.arrayBuffer());
   };
-  const files = [...MODULES.map(m => m + ".py"), "sample/sample_tradebook.csv"];
-  const data = await Promise.all(files.map(f => get("py/" + f)));
+  const files = [...MODULES.map(m => m + ".py"), ...["tradebook.csv", "notes.json", "tags.json"].map(f => "sample/sample_" + f)];
+  const data = await Promise.all(files.map(f => get("py/" + f + self.location.search)));
   py.FS.mkdirTree("/app/sample");
   py.FS.mkdirTree("/app/data");
   files.forEach((f, i) => py.FS.writeFile("/app/" + f, data[i]));
@@ -40,7 +42,7 @@ onmessage = ({ data: { id, path, body, name } }) => {
     const args = py.toPy(new Uint8Array(body || 0)), res = handle(path, args, name || "");
     const [ok, text] = res.toJs();
     res.destroy(); args.destroy();
-    if (path !== "/api/report" && path !== "/api/simulate" && path !== "/api/backup") {
+    if (path !== "/api/report" && path !== "/api/simulate" && path !== "/api/check" && path !== "/api/backup") {
       try { await sync(false); }
       catch (e) {
         console.error(e);

@@ -1,4 +1,4 @@
-"""Creates a made-up F&O tradebook (sample_tradebook.csv) for testing the dashboard.
+"""Creates a made-up F&O tradebook (tradebook.csv) for the automated checks.
 
 The data is fake, but it deliberately contains the habits the dashboard looks for:
 busy days, quick re-entries after a loss, options carried into expiry day, and
@@ -10,8 +10,8 @@ import random
 from datetime import date, datetime, timedelta
 
 random.seed(42)
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(HERE, "site", "py", "sample", "sample_tradebook.csv")
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "tradebook.csv")
 
 NIFTY_LOT = 65
 BANKNIFTY_LOT = 30
