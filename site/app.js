@@ -30,7 +30,7 @@ const picked = new Set();   // note keys of trades selected for bulk tagging
 let filter = blank(), sort = { key: "entry", dir: -1 };
 
 /* Requests go to a background worker in this browser (worker.js), never to a server. */
-const engine = new Worker("worker.js?v=2", { type: "module" }), waiting = new Map();
+const engine = new Worker("worker.js?v=3", { type: "module" }), waiting = new Map();
 let engineFailed = false, nextId = 1;
 const START_ERROR = "The app couldn't start. Check your internet connection and reload the page. It needs an up-to-date Chrome, Edge, Firefox or Safari.";
 function failEngine() {
@@ -858,7 +858,7 @@ function renderFiles(r) {
 async function removeFile(id, name) {
   if (!confirm(`Remove “${name}” from your journal?\n\nIts trades leave your history unless another file has them. Your notes are kept. The original file on your device isn't touched.`)) return;
   const r = await post("/api/files/remove", { id });
-  if (r) { filter = blank(); render(r); $("impMsg").className = "msg ok"; $("impMsg").hidden = false; $("impMsg").textContent = `Removed “${name}”.`; }
+  if (r) { filter = blank(); render(r); $("impTag").hidden = true; $("impMsg").className = "msg ok"; $("impMsg").hidden = false; $("impMsg").textContent = `Removed “${name}”.`; }
 }
 
 /* ---------- Actions ---------- */

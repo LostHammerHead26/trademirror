@@ -560,6 +560,12 @@
     #tradeTable .c-qty, #tradeTable .c-px { display: none; }
   }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+  /* iPhones zoom the page in when a text box has text smaller than 16px, and stay zoomed */
+  @media (hover: none), (pointer: coarse) {
+    input, select, textarea, .field { font-size: 16px !important; }
+    .unit input, .commit-form .unit input, .sim .unit input { width: 72px; }
+    .sim input[type=time].field, input[type=time].field { width: 128px; }
+  }
 </style>
 </head>
 <body>
@@ -870,6 +876,6 @@
 <div id="tip"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script src="app.js?v=2"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>
