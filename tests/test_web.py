@@ -83,9 +83,9 @@ class SampleAccount(Browser):
         self.assertEqual((r["source"], [t for t in r["trades"] if t["setup"] or t["mood"]]), ("upload", []))
         mine = r["tagging"]["recent"][0]["keys"][0]
         self.ok("/api/tags/quick", {"items": [{"key": mine, "setup": "Range", "mood": "bored"}]})
-        r = self.ok("/api/settings", {"data_source": "sample"})
-        self.assertEqual(len(r["tagging"]["recent"]), 5)       # the earlier sample label is still there
-        r = self.ok("/api/settings", {"data_source": "upload"})
+        r = self.ok("/api/files/remove", {"id": r["files"]["tradebook"][0]["id"]})
+        self.assertEqual((r["source"], len(r["tagging"]["recent"])), ("sample", 5))   # the earlier sample label is still there
+        r = self.ok("/api/upload", SAMPLE, "mine.csv")
         self.assertEqual([(t["setup"], t["mood"]) for t in r["trades"] if t["note_key"] == mine], [("Range", "bored")])
 
     def test_undo_and_clearing_a_label_that_came_with_the_sample(self):
@@ -101,14 +101,23 @@ class SampleAccount(Browser):
 
 
 class SavedBeforeTheUpdate(Browser):
+    def test_someone_who_left_it_on_the_sample_now_sees_their_own_trades(self):
+        self.ok("/api/upload", SAMPLE, "mine.csv")
+        web._write(web.SETTINGS_FILE, {"data_source": "sample", "daily_loss_limit": 900})
+        r = self.ok("/api/report")
+        self.assertEqual((r["source"], len(r["trades"]), r["settings"]["daily_loss_limit"]), ("upload", 96, 900))
+
+    def test_the_sample_cannot_save_a_scenario(self):
+        self.assertIn("Add your tradebook", self.refused("/api/scenario/save", {"rules": {"trade_limit": 3}}))
+
     def test_an_earlier_visitor_keeps_everything(self):
-        """Files exactly as the 21 December version saved them."""
+        """The same file names as the 21 December version, so earlier visitors' data is found."""
         r = self.ok("/api/upload", SAMPLE, "mine.csv")
         key = r["trades"][0]["note_key"]
         self.ok("/api/note", {"key": key, "mood": "calm", "text": "Waited"})
         self.ok("/api/tags/setup", {"keys": [key], "setup": "Range"})
         self.assertEqual(set(os.listdir(self.dir)) - {"sample_tags.json"},
-                         {"settings.json", "notes.json", "trade_tags.json", "uploads.json", "uploads"})
+                         {"notes.json", "trade_tags.json", "uploads.json", "uploads"})
         t = self.ok("/api/report")["trades"][0]
         self.assertEqual((t["mood"], t["note"], t["setup"]), ("calm", "Waited", "Range"))
 
@@ -140,7 +149,7 @@ class Requests(Browser):
         self.refused("/api/tags/setup", {"keys": [t["note_key"]], "setup": "Not in the list"})
         r = self.ok("/api/settings", {"max_trades_per_day": 6, "default_stop_pct": 30})
         self.assertEqual((r["settings"]["max_trades_per_day"], r["settings"]["default_stop_pct"]), (6, 30))
-        self.assertEqual(self.ok("/api/settings", {"data_source": "sample"})["source"], "sample")
+        self.assertEqual(self.ok("/api/settings", {"data_source": "sample"})["source"], "upload")
 
     def test_ledger_removal_scenario_and_commitment(self):
         r = self.ok("/api/upload", SAMPLE, "mine.csv")

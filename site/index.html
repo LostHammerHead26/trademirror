@@ -532,9 +532,7 @@
   @media (max-width: 600px) {
     .card { padding: 18px 16px; }
     .data-ctl { width: 100%; }
-    .data-ctl .seg { flex: 1 1 100%; }
     .data-ctl > .btn { flex: 1; }
-    .data-ctl .seg button { flex: 1; padding: 5px 8px; }
     .chart { height: 210px; }
     .dayboxes { grid-template-columns: repeat(10, 1fr); }
     .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0; }
@@ -606,10 +604,6 @@
     <header class="page-head">
       <div><h1 id="pageTitle">Overview</h1><p class="sub" id="range">Starting up. The first visit can take a few seconds…</p></div>
       <div class="data-ctl">
-        <div class="seg" id="sourceSeg" role="group" aria-label="Which trades to show">
-          <button data-src="sample">Sample</button>
-          <button data-src="upload">My trades</button>
-        </div>
         <button class="btn ghost" id="checkBtn">Check a trade</button>
         <button class="btn" id="importBtn">Add file</button>
       </div>
@@ -876,6 +870,6 @@
 <div id="tip"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script src="app.js?v=3"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

@@ -30,7 +30,7 @@ const picked = new Set();   // note keys of trades selected for bulk tagging
 let filter = blank(), sort = { key: "entry", dir: -1 };
 
 /* Requests go to a background worker in this browser (worker.js), never to a server. */
-const engine = new Worker("worker.js?v=3", { type: "module" }), waiting = new Map();
+const engine = new Worker("worker.js?v=4", { type: "module" }), waiting = new Map();
 let engineFailed = false, nextId = 1;
 const START_ERROR = "The app couldn't start. Check your internet connection and reload the page. It needs an up-to-date Chrome, Edge, Firefox or Safari.";
 function failEngine() {
@@ -68,13 +68,9 @@ function render(r) {
   report = r;
   const s = r.summary;
   if (fresh) { month = (s.last_date || iso(new Date())).slice(0, 7); week = r.weekly.length ? r.weekly[r.weekly.length - 1].week_start : null; }
-  document.querySelectorAll("#sourceSeg button").forEach(b => {
-    const on = b.dataset.src === r.source; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
-    if (b.dataset.src === "upload") { b.disabled = !r.has_upload; b.title = r.has_upload ? "" : "Add a tradebook first"; }
-  });
   const y = { day: "numeric", month: "short", year: "numeric" };
   $("range").textContent = [
-    r.source === "sample" ? "Made-up sample trades." : "",
+    r.source === "sample" ? "Made-up sample trades, shown until you add your own file." : "",
     s.first_date ? `${fmt(s.first_date, y)} to ${fmt(s.last_date, y)}, ${plural(s.trades, "trade")}.` : "No trades in this data yet.",
     s.trades_without_time ? `${plural(s.trades_without_time, "older trade")} have no times, so time-based checks skip them.` : "",
     r.skipped_rows ? `${plural(r.skipped_rows, "row")} in the file couldn't be read.` : "",
@@ -169,7 +165,7 @@ function renderCommitment(r) {
   $("commitForm").hidden = true;
   if (r.source === "sample") {
     $("commitTitle").textContent = "One commitment a week"; badge.innerHTML = ""; $("commitHistory").hidden = true; $("commitSub").hidden = false;
-    body.innerHTML = `<p class="note mt-1">Commitments are judged on your own trades. Switch to My trades to choose one.</p>`; return;
+    body.innerHTML = `<p class="note mt-1">Commitments are judged on your own trades. Add your tradebook to choose one.</p>`; return;
   }
   $("commitSub").hidden = !!(A || R);
   const brokeList = j => j.breaking_ids.length ? `<h3 style="margin-top:14px">Trades that broke it</h3>${tradeList(r.trades.filter(t => j.breaking_ids.includes(t.id)))}` : "";
@@ -310,7 +306,7 @@ function setRing(score, replay) {
   requestAnimationFrame(() => { c.style.strokeDashoffset = off; });
 }
 function renderMilestones(list) {
-  const msKey = "tj-ms-seen-" + (report ? report.source : "x");   // remembered separately for Sample and My trades
+  const msKey = "tj-ms-seen-" + (report ? report.source : "x");   // remembered separately for the sample and your own trades
   let seen = null; try { seen = JSON.parse(localStorage.getItem(msKey) || "null"); } catch (e) {}
   const got = list.filter(m => m.got).map(m => m.id), fresh = seen ? got.filter(id => !seen.includes(id)) : [];
   $("milestones").innerHTML = list.map(m => `<div class="ms ${m.got ? "got" : ""} ${fresh.includes(m.id) ? "new" : ""}">
@@ -899,7 +895,6 @@ $("ratesForm").onsubmit = async e => {
   const r = await post("/api/settings", { charge_rates: rates });
   if (r) { render(r); toast("Charges saved. Days without a ledger are recalculated."); }
 };
-document.querySelectorAll("#sourceSeg button").forEach(b => b.onclick = async () => { const r = await post("/api/settings", { data_source: b.dataset.src }); if (r) { filter = blank(); render(r); } });
 document.querySelectorAll("#chartSeg button").forEach(b => b.onclick = () => { chartView = b.dataset.view; document.querySelectorAll("#chartSeg button").forEach(x => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); }); renderChart(true); });
 $("calPrev").onclick = () => shiftMonth(-1); $("calNext").onclick = () => shiftMonth(1);
 

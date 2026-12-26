@@ -45,7 +45,6 @@ DEFAULT_SETTINGS = {
     "no_expiry": False,
     "charges_per_fill": 20,        # flat estimate for futures and shares
     "charge_rates": dict(journal.DEFAULT_RATES),
-    "data_source": "sample",
     "setups": list(risk.DEFAULT_SETUPS),
     "default_stop_history": [],    # [{"pct": 30, "from": "2026-12-20T10:00:00"}]: applies to later trades only
     "include_late_stops": False,
@@ -76,12 +75,12 @@ def _write(path, obj):
 def use_own(saving=False):
     """Point the setup labels at the right file, and say whose trades are shown.
 
-    True when showing the visitor's own trades, False for the sample account.
+    True when showing the visitor's own trades. The sample account appears only until they add a file.
 
     Labels put on sample trades live in their own two files, which start as a copy of the ones that
     come with the app, made the first time one is changed. They never mix with the visitor's own
     labels and aren't part of a backup."""
-    own = load_settings()["data_source"] == "upload" and uploads.has("tradebook")
+    own = uploads.has("tradebook")
     risk.FILE = os.path.join(DATA_DIR, "trade_tags.json" if own else "sample_tags.json")
     if not own and not os.path.exists(risk.FILE):
         if saving:
@@ -158,7 +157,6 @@ def _commitment(lead):
 
 def build_report():
     s = load_settings()
-    has_upload = uploads.has("tradebook")
     own = use_own()
     source = "upload" if own else "sample"
     if own:
@@ -195,7 +193,7 @@ def build_report():
     report["discipline"] = audit.discipline(trades)
     report["discipline"]["level"] = audit.level(report["discipline"]["score"])
     report["milestones"] = audit.milestones(trades, report["discipline"])
-    report.update({"settings": s, "source": source, "has_upload": has_upload, "skipped_rows": skipped})
+    report.update({"settings": s, "source": source, "has_upload": own, "skipped_rows": skipped})
     report["next_steps"] = home.steps(report)
     return report
 
@@ -229,8 +227,6 @@ def update_settings(incoming):
             raise risk.StopError("The default stop has to be between 0 and 100% of the premium.")
         if v != s.get("default_stop_pct"):   # each change applies only to trades entered after now
             s["default_stop_history"].append({"pct": v, "from": datetime.now().isoformat(timespec="seconds")})
-    if incoming.get("data_source") in ("sample", "upload"):
-        s["data_source"] = incoming["data_source"]
     save_settings(s)
 
 
@@ -264,10 +260,6 @@ def add_file(kind, data, name):
         raise
     except Exception:   # a damaged or unusual file must never show a technical error
         raise journal.TradebookError("That file couldn't be read. It may be damaged, or not a tradebook or ledger.")
-    if kind == "tradebook":
-        s = load_settings()
-        s["data_source"] = "upload"
-        save_settings(s)
     return {**build_report(), "upload_result": result}
 
 
@@ -402,8 +394,8 @@ def _set_stop(incoming):
 
 
 def _save_scenario(incoming):
-    if load_settings()["data_source"] == "sample":
-        raise journal.TradebookError("Scenarios are tracked on your own trades. Switch to My trades to save one.")
+    if not use_own():
+        raise journal.TradebookError("Scenarios are tracked on your own trades. Add your tradebook to save one.")
     simulator.save(incoming.get("rules"), incoming.get("name"))
 
 
