@@ -30,7 +30,7 @@ const picked = new Set();   // note keys of trades selected for bulk tagging
 let filter = blank(), sort = { key: "entry", dir: -1 };
 
 /* Requests go to a background worker in this browser (worker.js), never to a server. */
-const engine = new Worker("worker.js?v=6", { type: "module" }), waiting = new Map();
+const engine = new Worker("worker.js?v=7", { type: "module" }), waiting = new Map();
 let engineFailed = false, nextId = 1;
 const START_ERROR = "The app couldn't start. Check your internet connection and reload the page. It needs an up-to-date Chrome, Edge, Firefox or Safari.";
 function failEngine() {
@@ -639,6 +639,7 @@ function openDay(date) {
   openPanel(`<div class="dlg-head"><h2>${fmtLong(date)}</h2>${closeBtn}</div><div class="amount-l ${cls(d.pnl)}">${inr(d.pnl)}</div>
     ${facts([["Before charges", inr(d.gross)], ["Charges", inr(d.charges, false)], ...chargeRows(d.charges_detail), ["Trades taken", d.trades_taken], ["Win rate", pct(d.win_rate)], ["Lowest point of the day", inr(d.worst_point)]])}
     ${breaks.length ? `<div class="msg" style="background:var(--flag-soft);color:var(--flag-ink)">${breaks.map(b => `<p><b>${esc(b.rule)}.</b> ${esc(b.detail)}</p>`).join("")}</div>` : d.clean ? `<div class="msg ok">You kept every rule this day.</div>` : `<div class="msg" style="background:var(--flag-soft);color:var(--flag-ink)">A trade this day broke one of your rules.</div>`}
+    ${report.replays[date].events.length ? `<button type="button" class="btn ghost" style="margin:14px 0 22px" data-replay="${date}">Replay this day</button>` : ""}
     <h3>Trades</h3>${tradeList(list)}`);
 }
 function planBox(t) {
@@ -901,7 +902,7 @@ function rvResult() {
   const canCommit = t && t.commitment && report.source !== "sample" && C && !C.active;
   const cost = v.broke.count ? `<p class="mt-1">${plural(v.broke.count, "trade")} broke a rule, netting <b class="${cls(v.broke.net)}">${inr(v.broke.net)}</b>.${v.broke.others ? ` Your other ${plural(v.broke.others, "trade")} netted <b class="${cls(v.broke.others_net)}">${inr(v.broke.others_net)}</b>.` : ""}</p>` : "";
   return `<div class="amount-l ${cls(d.pnl)}">${inr(d.pnl)}</div>
-    <p class="note">${d.trades_closed ? `After ${inr(d.charges, false)} in charges (${d.charges_exact ? "exact" : "estimated"}). ${plural(d.trades_closed, "trade")} closed, won ${pct(d.win_rate)}.` : "No trades closed this day, so there's no result yet."} <button type="button" class="linkbtn" data-day="${rv.date}">See the trades</button></p>
+    <p class="note">${d.trades_closed ? `After ${inr(d.charges, false)} in charges (${d.charges_exact ? "exact" : "estimated"}). ${plural(d.trades_closed, "trade")} closed, won ${pct(d.win_rate)}.` : "No trades closed this day, so there's no result yet."} <button type="button" class="linkbtn" data-day="${rv.date}">See the trades</button>${report.replays[rv.date].events.length ? ` · <button type="button" class="linkbtn" data-replay="${rv.date}">Replay the day</button>` : ""}</p>
     ${left ? `<p class="note mt-1">${plural(left, "trade")} still ${left === 1 ? "needs" : "need"} a setup or mood. <button type="button" class="linkbtn" data-rv-step="2">Tag ${left === 1 ? "it" : "them"}</button></p>` : ""}
     ${t ? `<div class="rv-one"><p class="kicker">One thing for your next trading day</p><h3>${esc(t.title)}</h3><p>${esc(t.why)}</p>
       ${t.history ? `<p class="note">${esc(t.history.text)}${CONF[t.history.conf] ? ` ${CONF[t.history.conf]}.` : ""}</p>` : ""}
@@ -955,6 +956,77 @@ $("reviewDlg").addEventListener("change", e => {
   (rv.tags[s.dataset.id] = rv.tags[s.dataset.id] || {})[s.dataset.rvOne] = s.value;   // your own choice stays when "all of them" changes
 });
 $("panel").addEventListener("close", () => { if ($("reviewDlg").open) drawReview(); });   // a trade opened from the review may have changed
+
+/* ---------- Trade replay ----------
+   One day in the order it happened. Nothing ahead of the current step is drawn, not even the scale of
+   the chart, so the ending can't be guessed. The steps themselves are worked out in replay.py. */
+let rp = { date: null, i: 0, timer: null };
+const rpDay = () => report.replays[rp.date];
+const rpDates = () => report.days.map(d => d.date).filter(d => report.replays[d] && report.replays[d].events.length);
+const rpMin = t => +t.slice(0, 2) * 60 + +t.slice(3);
+function rpStop() { clearInterval(rp.timer); rp.timer = null; }
+function rpChart(evs) {
+  const seen = evs.filter(e => e.kind === "close"), W = Math.max(240, ($("replayDlg").clientWidth || 340) - 44), H = 120, T = 14, B = 20;
+  const from = Math.min(555, ...evs.map(e => rpMin(e.time))), to = Math.max(930, ...evs.map(e => rpMin(e.time)));   // 9:15 to 15:30
+  const vals = [0, ...seen.map(e => e.booked)], hi = Math.max(...vals), lo = Math.min(...vals), pad = hi - lo ? 0 : 1;
+  const x = m => 6 + (W - 12) * (m - from) / (to - from), y = v => T + (hi + pad - v) / (hi - lo + 2 * pad) * (H - T - B);
+  const now = evs[evs.length - 1]; let d = `M${x(from)} ${y(0)}`;
+  seen.forEach(e => d += `H${x(rpMin(e.time)).toFixed(1)}V${y(e.booked).toFixed(1)}`); d += `H${x(rpMin(now.time)).toFixed(1)}`;
+  const dots = evs.filter(e => e.kind === "open").map(e => `<circle cx="${x(rpMin(e.time)).toFixed(1)}" cy="${y(e.booked).toFixed(1)}" r="4.5" fill="var(${e.broke.length ? "--flag" : "--accent"})" stroke="var(--surface)" stroke-width="2"/>`).join("");
+  const clock = m => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
+  return `<div class="rp-chart"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Booked result up to ${now.time}: ${inr(now.booked)}">
+    <line x1="6" x2="${W - 6}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)" stroke-opacity=".5"/>
+    <path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>${dots}
+    <text x="6" y="${H - 3}">${clock(from)}</text><text x="${W - 6}" y="${H - 3}" text-anchor="end">${clock(to)}</text></svg>
+    <p class="note">Booked result so far. Each dot is a trade you opened${evs.some(e => e.broke.length) ? "; amber broke a rule" : ""}.</p></div>`;
+}
+const rpWhat = e => e.kind === "open" ? `${e.long ? "Bought" : "Sold"} ${e.qty} at ${price(e.price)}` : e.expired ? "Expired" : `${e.long ? "Sold" : "Bought back"} ${e.qty} at ${price(e.price)}`;
+function rpCard(e) {
+  const [a, b] = e.nth || [], odd = e.trade_ids.some(id => oddTime({ id }).some(o => o.when === (e.kind === "open" ? "entry" : "exit")));
+  return `<div class="rp-card ${e.broke.length ? "broke" : ""}"><p class="note">${e.kind === "open" ? `${e.time}, opened. ${a === b ? `Trade ${a}` : `Trades ${a} to ${b}`} of the day` : `${e.time}, closed`}</p>
+    <h3>${esc(e.name)}</h3><p>${rpWhat(e)}${e.opened ? `. You opened it on ${fmtDate(e.opened)}` : ""}.</p>
+    ${e.kind === "close" ? `<p><b class="${cls(e.net)}">${inr(e.net)}</b> after charges.</p>` : ""}
+    ${e.broke.map(t => `<p><b>Broke a rule.</b> ${esc(t)}</p>`).join("")}${e.notes.map(t => `<p>${esc(t)}</p>`).join("")}
+    ${odd ? `<p class="note">Your broker's file has this time, after the 15:30 close.</p>` : ""}</div>`;
+}
+function drawReplay() {
+  const p = rpDay(), all = rp.i >= p.events.length, evs = p.events.slice(0, rp.i + 1), now = evs[evs.length - 1], dates = rpDates(), at = dates.indexOf(rp.date);
+  const arrow = (d, l, icon) => `<button type="button" class="btn ghost icon-only" data-rp-date="${d || ""}" aria-label="${l}" ${d ? "" : "disabled"}><svg class="icon" aria-hidden="true"><use href="#${icon}"/></svg></button>`;
+  const past = (all ? evs : evs.slice(0, -1)).map((e, i) => `<button type="button" data-rp-step="${i}"><span class="note">${e.time}</span><span class="n">${e.kind === "open" ? "Opened" : "Closed"} ${esc(e.name)}${e.broke.length ? ` <span class="badge flag">Broke a rule</span>` : ""}</span>${e.kind === "close" ? `<b class="${cls(e.net)}">${inr(e.net)}</b>` : "<span></span>"}</button>`).reverse().join("");
+  $("replayDlg").innerHTML = `<div class="dlg-head"><h2 id="rpTitle" tabindex="-1">Trade replay</h2>${closeBtn}</div>
+    <div class="rv-day" style="margin-top:12px"><h3>${fmtLong(rp.date)}</h3><div class="btns">${arrow(dates[at - 1], "Previous trading day", "i-left")}${arrow(dates[at + 1], "Next trading day", "i-right")}</div></div>
+    <p class="note">${report.source === "sample" ? "Made-up sample trades. " : ""}You see only what you knew at each moment. There are no market prices in your file, so it can't show how an open trade was doing.</p>
+    <div class="rp-now"><span class="amount-l ${cls(now.booked)}">${inr(now.booked)}</span><span class="note">${all ? "Booked by the end of the day" : `Booked by ${now.time}, ${now.open_now ? `${now.open_now} open` : "nothing open"}`}</span></div>
+    ${rpChart(evs)}
+    <div aria-live="polite">${all ? `<div class="rp-card"><p class="note">Looking back</p>${p.look_back.map(t => `<p>${esc(t)}</p>`).join("")}<p style="margin-top:12px"><button type="button" class="linkbtn" data-review="${rp.date}">Review this day</button></p></div>` : rpCard(now)}</div>
+    ${past ? `<div class="rp-past">${past}</div>` : ""}
+    <div class="rv-foot rp-foot"><button type="button" class="btn ghost" id="rpBack" ${rp.i ? "" : "disabled"}>Back</button>${all ? `<button type="button" class="btn" id="rpAgain">Start again</button>` : `<button type="button" class="btn" id="rpNext">Next</button><button type="button" class="btn ghost" id="rpPlay">${rp.timer ? "Pause" : "Play"}</button>`}<span class="note">${all ? "End of the day" : `Step ${rp.i + 1} of ${p.events.length}`}</span></div>`;
+}
+function rpGo(i, focus) {
+  rp.i = Math.max(0, Math.min(rpDay().events.length, i)); if (rp.i === rpDay().events.length) rpStop();
+  drawReplay(); if (focus) { const b = $(focus); (b && !b.disabled ? b : $("rpNext") || $("rpAgain")).focus({ preventScroll: true }); }
+}
+function openReplay(date) {
+  if (!report || !report.replays[date]) return;
+  if (!report.replays[date].events.length) { toast(report.replays[date].why); return; }
+  document.querySelectorAll("dialog[open]").forEach(d => d.close());
+  rpStop(); rp = { date, i: 0, timer: null };
+  $("replayDlg").showModal(); drawReplay(); $("replayDlg").scrollTop = 0; $("rpTitle").focus({ preventScroll: true });
+}
+$("replayDlg").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b || b.disabled) return;
+  if (b.dataset.rpDate) { rpStop(); rp = { date: b.dataset.rpDate, i: 0, timer: null }; drawReplay(); $("replayDlg").scrollTop = 0; $("rpTitle").focus({ preventScroll: true }); }
+  else if (b.dataset.rpStep) { rpStop(); rpGo(+b.dataset.rpStep, "rpNext"); $("replayDlg").scrollTop = 0; }
+  else if (b.id === "rpNext") { rpStop(); rpGo(rp.i + 1, "rpNext"); }
+  else if (b.id === "rpBack") { rpStop(); rpGo(rp.i - 1, "rpBack"); }
+  else if (b.id === "rpAgain") rpGo(0, "rpNext");
+  else if (b.id === "rpPlay") { if (rp.timer) rpStop(); else rp.timer = setInterval(() => rpGo(rp.i + 1, "rpPlay"), 2600); drawReplay(); $("rpPlay").focus({ preventScroll: true }); }
+});
+$("replayDlg").addEventListener("keydown", e => {
+  if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+  e.preventDefault(); rpStop(); rpGo(rp.i + (e.key === "ArrowRight" ? 1 : -1), e.key === "ArrowRight" ? "rpNext" : "rpBack");
+});
+$("replayDlg").addEventListener("close", rpStop);
 
 /* ---------- Monthly report card ----------
    One month on one page. "Save as PDF" puts the same card in #printArea and opens the browser's own
@@ -1149,6 +1221,8 @@ document.addEventListener("click", async e => {
   }
   if (e.target.closest('[data-step="add"]')) { $("importBtn").click(); return; }
   if (e.target.closest("[data-pick-files]")) { $("fileInput").click(); return; }
+  const pOpen = e.target.closest("[data-replay]");
+  if (pOpen) { openReplay(pOpen.dataset.replay); return; }
   const mOpen = e.target.closest("[data-report-card]");
   if (mOpen) { openCard(mOpen.dataset.reportCard); return; }
   const rOpen = e.target.closest("[data-review]");

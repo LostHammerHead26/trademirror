@@ -354,6 +354,25 @@
   .rv-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; position: sticky; bottom: -22px; margin: 20px 0 -22px; padding: 14px 0 18px; background: var(--surface); border-top: 1px solid var(--line); }
   @media (max-width: 600px) { .rv-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rv-row > div { grid-column: 1 / -1; } }
 
+  /* ---------- Trade replay ---------- */
+  #replayDlg { width: min(600px, calc(100vw - 24px)); max-height: 92dvh; border-radius: 18px; padding: 22px; overflow-y: auto; }
+  #replayDlg h2:focus { outline: none; }
+  .rp-now { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 14px; margin-top: 14px; }
+  .rp-now .amount-l { margin: 0; }
+  .rp-chart svg { display: block; width: 100%; height: 120px; margin-top: 8px; overflow: visible; }
+  .rp-chart text { font-size: 11px; fill: var(--muted); }
+  .rp-card { min-height: 158px; margin-top: 12px; padding: 16px; border-radius: var(--r); background: var(--soft); }
+  .rp-card.broke { background: var(--flag-soft); color: var(--flag-ink); }
+  .rp-card.broke .note { color: inherit; }
+  .rp-card h3 { font-size: 17px; margin: 2px 0 6px; overflow-wrap: anywhere; }
+  .rp-card p + p { margin-top: 6px; }
+  .rp-past { margin-top: 16px; }
+  .rp-past button { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 10px; align-items: baseline; width: 100%; padding: 9px 0; border: 0; border-top: 1px solid var(--grid); background: none; color: inherit; font: inherit; text-align: left; }
+  .rp-past button:hover { background: var(--soft); }
+  .rp-past .n { overflow-wrap: anywhere; }
+  .rp-foot { justify-content: flex-start; }
+  .rp-foot .note { margin-left: auto; }
+
   /* ---------- Monthly report card ---------- */
   #cardDlg { width: min(640px, calc(100vw - 24px)); max-height: 92dvh; border-radius: 18px; padding: 22px; overflow-y: auto; }
   #cardDlg h2:focus { outline: none; }
@@ -929,6 +948,7 @@
 <dialog id="checkDlg" aria-labelledby="checkTitle"></dialog>
 <dialog id="tagDlg" aria-labelledby="tagTitle"></dialog>
 <dialog id="reviewDlg" aria-labelledby="rvTitle"></dialog>
+<dialog id="replayDlg" aria-labelledby="rpTitle"></dialog>
 <dialog id="cardDlg" aria-labelledby="mcTitle"></dialog>
 <dialog id="importDlg" aria-labelledby="impTitle">
   <div class="dlg-head"><h2 id="impTitle">Your files</h2><button class="btn ghost icon-only" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
@@ -947,6 +967,6 @@
 <div id="tip"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

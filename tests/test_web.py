@@ -71,12 +71,28 @@ class SampleAccount(Browser):
         thing = next(x for x in r["reviews"] if x["date"] == "2026-05-07")["one_thing"]
         self.assertIn(f"7 May ended up ₹{round(day['pnl']):,}, thanks to", text)
         self.assertEqual((thing["rule"], "still broke your rule" in thing["why"]), ("cool", True))
+        feb = next(m for m in r["months"] if m["month"] == "2026-02")
+        self.assertIn(f"February ended up ₹{round(feb['pnl']):,}. <strong>One trade made ₹{round(feb['one_trade']['net']):,}. "
+                      f"Without it, the month lost ₹{round(-feb['one_trade']['without']):,}.", text)
+        self.assertEqual(feb["one_thing"]["rule"], "cool")
+        loss, soon, win = r["replays"]["2026-05-07"]["events"][1:4]
+        self.assertEqual((loss["time"], soon["time"], len(soon["broke"]), win["trade_ids"]), ("10:02", "10:09", 1, soon["trade_ids"]))
+        self.assertIn(f"went on to make ₹{round(win['net']):,}", text)
+        self.assertIn(f"down ₹{round(-soon['booked']):,} and", text)
 
     def test_the_report_cards_cover_the_whole_sample(self):
         r = self.ok("/api/report")
         self.assertAlmostEqual(sum(m["pnl"] for m in r["months"]), r["summary"]["pnl"], delta=1)
         self.assertEqual(sum(m["trades"] for m in r["months"]), len(r["trades"]))
         self.assertEqual([m["month"] for m in r["months"] if m["so_far"]], ["2026-05"])   # shown as it stood on 27 May
+
+    def test_every_sample_day_can_be_replayed(self):
+        r = self.ok("/api/report")
+        self.assertEqual(set(r["replays"]), {d["date"] for d in r["days"]})
+        for d in r["days"]:
+            p = r["replays"][d["date"]]
+            self.assertAlmostEqual(p["events"][-1]["booked"], d["pnl"], delta=0.05)
+            self.assertEqual(any(e["broke"] for e in p["events"]), not d["clean"])
 
     def test_it_comes_with_labels_and_a_few_left_to_try(self):
         r = self.ok("/api/report")

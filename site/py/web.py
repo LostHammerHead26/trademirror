@@ -22,6 +22,7 @@ import insights
 import journal
 import monthly
 import playbook
+import replay
 import review
 import risk
 import simulator
@@ -207,6 +208,7 @@ def build_report():
     report.update({"settings": s, "source": source, "has_upload": own, "skipped_rows": skipped})
     report["reviews"] = review.build(report, review.load(review_file(own)))
     report["months"] = monthly.build(report, datetime.now(IST).date() if own else SAMPLE_DAY)
+    report["replays"] = replay.build(report)
     report["next_steps"] = home.steps(report)
     return report
 
