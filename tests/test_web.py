@@ -72,6 +72,12 @@ class SampleAccount(Browser):
         self.assertIn(f"7 May ended up ₹{round(day['pnl']):,}, thanks to", text)
         self.assertEqual((thing["rule"], "still broke your rule" in thing["why"]), ("cool", True))
 
+    def test_the_report_cards_cover_the_whole_sample(self):
+        r = self.ok("/api/report")
+        self.assertAlmostEqual(sum(m["pnl"] for m in r["months"]), r["summary"]["pnl"], delta=1)
+        self.assertEqual(sum(m["trades"] for m in r["months"]), len(r["trades"]))
+        self.assertEqual([m["month"] for m in r["months"] if m["so_far"]], ["2026-05"])   # shown as it stood on 27 May
+
     def test_it_comes_with_labels_and_a_few_left_to_try(self):
         r = self.ok("/api/report")
         self.assertEqual(len(r["tagging"]["recent"]), 6)

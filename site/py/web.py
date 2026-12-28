@@ -20,6 +20,7 @@ import commitments
 import home
 import insights
 import journal
+import monthly
 import playbook
 import review
 import risk
@@ -205,6 +206,7 @@ def build_report():
     report["milestones"] = audit.milestones(trades, report["discipline"])
     report.update({"settings": s, "source": source, "has_upload": own, "skipped_rows": skipped})
     report["reviews"] = review.build(report, review.load(review_file(own)))
+    report["months"] = monthly.build(report, datetime.now(IST).date() if own else SAMPLE_DAY)
     report["next_steps"] = home.steps(report)
     return report
 

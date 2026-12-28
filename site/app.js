@@ -30,7 +30,7 @@ const picked = new Set();   // note keys of trades selected for bulk tagging
 let filter = blank(), sort = { key: "entry", dir: -1 };
 
 /* Requests go to a background worker in this browser (worker.js), never to a server. */
-const engine = new Worker("worker.js?v=5", { type: "module" }), waiting = new Map();
+const engine = new Worker("worker.js?v=6", { type: "module" }), waiting = new Map();
 let engineFailed = false, nextId = 1;
 const START_ERROR = "The app couldn't start. Check your internet connection and reload the page. It needs an up-to-date Chrome, Edge, Firefox or Safari.";
 function failEngine() {
@@ -105,7 +105,7 @@ function renderOverview(r) {
   $("dayboxNote").textContent = last.length ? `Last ${plural(last.length, "trading day")}. Filled means you kept every rule.` : "";
   $("planFacts").innerHTML = [["Days that kept every rule", `${d.clean_days} of ${d.total_days}`], ["Trades that kept every rule", `${d.clean_trades} of ${d.total_trades}`]]
     .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("");
-  renderAction(r); renderHabit(r);
+  renderAction(r); renderHabit(r); $("cardLink").hidden = !r.months.length;
   $("stats").innerHTML = [["Win rate", s.win_rate, `${s.wins} of ${plural(s.trades, "trade")}`, "", "pct"], ["Average win", s.avg_win, "per winning trade", "pos", "inr"], ["Average loss", s.avg_loss, "per losing trade", "neg", "inr"],
     ["Average trade", s.avg_pnl, "after charges", cls(s.avg_pnl), "inr"], ["Profit and loss days", `${s.green_days} / ${s.red_days}`, "up days / down days"]]
     .map(([l, v, h, c, f]) => `<div><div class="note">${l}</div><div class="v ${c || ""}" ${f && v !== null && v !== undefined ? `data-n="${v}" data-f="${f}"` : ""}>${f ? fmtNum(v, f) : v}</div><div class="note">${h}</div></div>`).join("");
@@ -384,6 +384,7 @@ function renderCalendar() {
   const inMonth = report.days.filter(d => d.date.startsWith(month)), first = D(month + "-01"), sum = inMonth.reduce((a, d) => a + d.pnl, 0), broke = inMonth.filter(d => !d.clean).length;
   $("calTitle").textContent = first.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
   $("calSum").innerHTML = inMonth.length ? `<span class="${cls(sum)}">${inr(sum)}</span> over ${plural(inMonth.length, "trading day")}, rules broken on ${broke}` : "No trades this month";
+  $("calCard").hidden = !inMonth.length; $("calCard").dataset.reportCard = month;
   $("calPrev").disabled = !report.days.length || month <= report.days[0].date.slice(0, 7);
   $("calNext").disabled = !report.days.length || month >= report.days[report.days.length - 1].date.slice(0, 7);
   const start = new Date(first); start.setDate(1 - (first.getDay() + 6) % 7);
@@ -955,6 +956,65 @@ $("reviewDlg").addEventListener("change", e => {
 });
 $("panel").addEventListener("close", () => { if ($("reviewDlg").open) drawReview(); });   // a trade opened from the review may have changed
 
+/* ---------- Monthly report card ----------
+   One month on one page. "Save as PDF" puts the same card in #printArea and opens the browser's own
+   print window, so the file is made on this device and nothing is sent anywhere. */
+let mcMonth = null;
+const mcCard = () => report.months.find(m => m.month === mcMonth);
+const mcVal = (v, k) => v === null || v === undefined ? "–" : k === "inr" ? inr(v) : k === "cost" ? inr(v, false) : k === "pct" ? v + "%" : String(v);
+const mcDiff = (v, k) => v === null || v === undefined ? "–" : k === "inr" || k === "cost" ? (Math.round(v) ? inr(v) : "Same") : !v ? "Same" : `${v > 0 ? "+" : "−"}${Math.abs(v)}${k === "pct" ? " pts" : ""}`;
+function mcBars(m) {
+  const hi = Math.max(0, ...m.days.map(d => d.pnl)), lo = Math.min(0, ...m.days.map(d => d.pnl)), span = hi - lo || 1, room = 88;   // the bottom is kept for the rule dots
+  const zero = room * hi / span, day = x => m.days.find(d => d.date === x);
+  const bars = m.days.map(d => {
+    const h = room * Math.abs(d.pnl) / span, label = `${fmtDate(d.date)}: ${inr(d.pnl)}${d.clean ? "" : ", broke a rule"}`;
+    return `<button type="button" data-day="${d.date}" title="${label}" aria-label="${label}"><i class="${d.pnl < 0 ? "dn" : "up"}" style="height:${h}%;${d.pnl < 0 ? `top:${zero}%` : `bottom:${100 - zero}%`}"></i>${d.clean ? "" : "<em></em>"}</button>`;
+  }).join("");
+  return `<div class="mc-bars" role="group" aria-label="Result of each trading day"><span class="mc-zero" style="top:${zero}%"></span>${bars}</div>
+    <div class="mc-ends note"><span>${fmt(m.days[0].date, { day: "numeric", month: "short" })}</span>${m.days.length > 1 ? `<span>${fmt(m.days[m.days.length - 1].date, { day: "numeric", month: "short" })}</span>` : ""}</div>
+    <p class="note mt-1">${m.days.length > 1 ? `Best day ${fmtDate(m.best)}, ${inr(day(m.best).pnl)}. Worst day ${fmtDate(m.worst)}, ${inr(day(m.worst).pnl)}. ` : ""}${m.days.some(d => !d.clean) ? `<span class="mc-key"><i></i>Day you broke a rule</span>` : ""}</p>`;
+}
+function mcHtml(m) {
+  const b = m.before, t = m.one_thing, est = m.closed_days - m.exact_days;
+  return `<div class="mc"><div class="amount-l ${cls(m.pnl)}">${inr(m.pnl)}</div>
+    <p class="note">${m.trades ? `${inr(m.gross)} before ${inr(m.charges, false)} in charges. ${plural(m.trades, "trade")} closed, won ${pct(m.win_rate)}. ${plural(m.green, "day")} up, ${m.red} down.` : "No trades closed this month, so there's no result yet."}</p>
+    ${m.one_trade ? `<p class="note mt-1">Most of this result is one trade, ${inr(m.one_trade.net)}. Without it: <b>${inr(m.one_trade.without)}</b>.</p>` : ""}
+    ${m.days.length ? mcBars(m) : ""}
+    ${t ? `<div class="rv-one"><p class="kicker">${m.so_far ? "One thing for the rest of the month" : "One thing to carry forward"}</p><h3>${esc(t.title)}</h3><p>${esc(t.why)}</p></div>` : ""}
+    ${b ? `<h3>Compared with ${esc(b.name)}</h3><table><thead><tr><th></th><th>${fmt(m.month + "-01", { month: "short" })}</th><th>${esc(b.name.slice(0, 3))}</th><th>Change</th></tr></thead><tbody>${b.rows.map(r => `<tr><th scope="row">${esc(r.label)}</th><td>${mcVal(r.now, r.kind)}</td><td>${mcVal(r.before, r.kind)}</td><td>${mcDiff(r.change, r.kind)}</td></tr>`).join("")}</tbody></table>${b.note ? `<p class="note mt-1">${esc(b.note)}</p>` : ""}` : `<p class="note mt-1">This is your first month here, so there's nothing to compare it with yet.</p>`}
+    ${m.rules.length && m.trading_days ? `<h3>Your rules</h3><p class="note">You kept every rule on ${m.clean_days} of ${plural(m.trading_days, "trading day")}. Judged against the rules you have set now.${m.rules.filter(r => r.status === "broken").length > 1 ? " One trade can count under more than one rule." : ""}</p>
+    ${m.rules.map(r => `<div class="rv-rule"><b>${esc(r.name)}</b><span class="badge ${RV_BADGE[r.status][0]}">${RV_BADGE[r.status][1]}</span><span class="note">${esc(r.text)}</span></div>`).join("")}` : ""}
+    ${m.habits.length ? `<h3>Habits outside your rules</h3>${m.habits.map(h => `<div class="rv-rule"><b>${esc(h.title)}</b><b class="${cls(h.net)}">${inr(h.net)}</b><span class="note">${plural(h.count, "trade")}</span></div>`).join("")}` : ""}
+    ${m.trades ? `<h3>Charges</h3><p class="note">${inr(m.charges, false)}: ${est ? (m.exact_days ? `exact on ${plural(m.exact_days, "day")}, estimated on ${est}` : "estimated") : "exact, from your ledger"}. ${chargeLine(m.charges_detail)}</p>` : ""}
+    ${m.taken ? `<p class="note mt-1">${m.tagged} of ${plural(m.taken, "trade")} ${m.tagged === 1 && m.taken === 1 ? "has" : "have"} both a setup and a mood.</p>` : ""}</div>`;
+}
+function drawCard() {
+  const i = report.months.findIndex(m => m.month === mcMonth), m = report.months[i];
+  const arrow = (x, l, icon) => `<button type="button" class="btn ghost icon-only" data-mc="${x ? x.month : ""}" aria-label="${l}" ${x ? "" : "disabled"}><svg class="icon" aria-hidden="true"><use href="#${icon}"/></svg></button>`;
+  $("cardDlg").innerHTML = `<div class="dlg-head"><h2 id="mcTitle" tabindex="-1">Monthly report card</h2>${closeBtn}</div>
+    <div class="rv-day" style="margin-top:12px"><h3>${esc(m.name)}${m.so_far ? ` <span class="badge">So far</span>` : ""}</h3><div class="btns">${arrow(report.months[i - 1], "Previous month", "i-left")}${arrow(report.months[i + 1], "Next month", "i-right")}</div></div>
+    ${report.source === "sample" ? `<p class="note">Made-up sample trades.</p>` : ""}${mcHtml(m)}
+    <div class="rv-foot"><span class="note">Opens your print window. Choose Save as PDF, or the share icon on an iPhone.</span><button type="button" class="btn" id="mcPrint">Save as PDF</button></div>`;
+}
+function openCard(month) {
+  if (!report || !report.months.length) return;
+  document.querySelectorAll("dialog[open]").forEach(d => d.close());
+  mcMonth = report.months.some(m => m.month === month) ? month : report.months[report.months.length - 1].month;
+  drawCard(); $("cardDlg").showModal(); $("cardDlg").scrollTop = 0; $("mcTitle").focus({ preventScroll: true });
+}
+function printCard() {
+  const m = mcCard(), title = document.title;
+  $("printArea").innerHTML = `<div class="page"><h1>${esc(m.name)} report card${m.so_far ? " (so far)" : ""}</h1><p class="note">TradeMirror, made on ${new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}.${report.source === "sample" ? " <b>Made-up sample trades.</b>" : ""} Describes past trades only. Not investment advice.</p>${mcHtml(m)}</div>`;
+  document.body.classList.add("printing"); document.title = `TradeMirror report card ${m.name}`;   // the title becomes the file's name
+  window.addEventListener("afterprint", () => { document.body.classList.remove("printing"); document.title = title; }, { once: true });
+  window.print();
+}
+$("cardDlg").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b || b.disabled) return;
+  if (b.dataset.mc) { mcMonth = b.dataset.mc; drawCard(); $("cardDlg").scrollTop = 0; $("mcTitle").focus({ preventScroll: true }); }
+  else if (b.id === "mcPrint") printCard();
+});
+
 /* ---------- Your files ---------- */
 function renderFiles(r) {
   const files = r.files || { tradebook: [], ledger: [] }, y = { day: "numeric", month: "short", year: "numeric" };
@@ -1089,6 +1149,8 @@ document.addEventListener("click", async e => {
   }
   if (e.target.closest('[data-step="add"]')) { $("importBtn").click(); return; }
   if (e.target.closest("[data-pick-files]")) { $("fileInput").click(); return; }
+  const mOpen = e.target.closest("[data-report-card]");
+  if (mOpen) { openCard(mOpen.dataset.reportCard); return; }
   const rOpen = e.target.closest("[data-review]");
   if (rOpen) { const v = rOpen.dataset.review; openReview(v, v === "files" ? 1 : 0); return; }
   const tOpen = e.target.closest("[data-tag-open]");

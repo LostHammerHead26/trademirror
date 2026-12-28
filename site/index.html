@@ -354,6 +354,54 @@
   .rv-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; position: sticky; bottom: -22px; margin: 20px 0 -22px; padding: 14px 0 18px; background: var(--surface); border-top: 1px solid var(--line); }
   @media (max-width: 600px) { .rv-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rv-row > div { grid-column: 1 / -1; } }
 
+  /* ---------- Monthly report card ---------- */
+  #cardDlg { width: min(640px, calc(100vw - 24px)); max-height: 92dvh; border-radius: 18px; padding: 22px; overflow-y: auto; }
+  #cardDlg h2:focus { outline: none; }
+  .mc h3 { margin: 22px 0 8px; }
+  .mc-bars { position: relative; display: flex; gap: 2px; height: 132px; margin-top: 16px; }
+  .mc-bars button { position: relative; flex: 1 1 0; min-width: 0; border: 0; padding: 0; background: none; border-radius: 6px; }
+  .mc-bars button:hover { background: var(--soft); }
+  .mc-bars i { position: absolute; left: 50%; width: min(16px, 72%); transform: translateX(-50%); min-height: 2px; }
+  .mc-bars i.up { background: var(--pos); border-radius: 4px 4px 0 0; }
+  .mc-bars i.dn { background: var(--neg); border-radius: 0 0 4px 4px; }
+  .mc-bars em { position: absolute; bottom: 0; left: 50%; width: 7px; height: 7px; margin-left: -3.5px; border-radius: 99px; background: var(--flag); }
+  .mc-zero { position: absolute; left: 0; right: 0; height: 1px; background: var(--muted); opacity: .5; }
+  .mc-ends { display: flex; justify-content: space-between; margin-top: 4px; }
+  .mc-key { display: inline-flex; align-items: center; gap: 6px; }
+  .mc-key i { width: 7px; height: 7px; border-radius: 99px; background: var(--flag); }
+  .mc table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .mc th, .mc td { padding: 8px 0 8px 10px; border: 0; border-top: 1px solid var(--grid); text-align: right; white-space: nowrap; background: none; }
+  .mc thead th { border-top: 0; color: var(--muted); font-size: 13px; font-weight: 560; }
+  .mc tbody th { font-weight: 500; }
+  .mc th:first-child { text-align: left; padding-left: 0; white-space: normal; }
+  @media (max-width: 480px) { .mc table { font-size: 13px; } .mc th, .mc td { padding-left: 8px; } }
+  #printArea { display: none; }
+  @page { size: A4; margin: 12mm 15mm; }
+  @media print {
+    html:has(body.printing) { color-scheme: light !important; background: #fff !important; }   /* or dark mode paints the margins black */
+    body.printing { background: #fff; padding: 0; }
+    body.printing > *:not(#printArea) { display: none !important; }
+    body.printing > #printArea {   /* always the light colours: dark pages waste ink */
+      --surface: #fff; --soft: #f0f2f5; --ink: #0d1117; --muted: #5b6573; --line: #e3e7ec; --grid: #e3e7ec;
+      --accent: #5b43f0; --accent-soft: #efecfe; --pos: #0b7f57; --neg: #c43a32; --pos-soft: #e3f3ec; --neg-soft: #fbe9e7;
+      --flag: #b86a00; --flag-soft: #fdf1dc; --flag-ink: #875000;
+      display: block; color: var(--ink); background: #fff; font-size: 12.5px; line-height: 1.45; -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    }
+    @supports (font: -apple-system-body) { #printArea .page { zoom: .86; } }   /* Safari keeps its own wider margins */
+    #printArea h1 { font-size: 21px; margin: 0; }
+    #printArea .mc h3 { margin: 12px 0 3px; font-size: 14px; }
+    #printArea .note { font-size: 11.5px; }
+    #printArea .amount-l { font-size: 26px; margin-top: 8px; }
+    #printArea .mc-bars { height: 86px; margin-top: 8px; }
+    #printArea .rv-one { margin: 12px 0; padding: 12px 14px; }
+    #printArea .rv-one h3 { margin: 2px 0 4px; font-size: 15px; }
+    #printArea .rv-rule, #printArea .mc th, #printArea .mc td { padding-top: 3px; padding-bottom: 3px; }
+    #printArea .rv-rule { display: grid; grid-template-columns: 200px 1fr auto; align-items: baseline; gap: 0 12px; }   /* one line each, to fit a page */
+    #printArea .rv-rule .note { grid-column: 2; grid-row: 1; margin: 0; }
+    #printArea .rv-rule > :nth-child(2) { grid-column: 3; grid-row: 1; }
+    #printArea .rv-rule, #printArea .rv-one, #printArea tr { break-inside: avoid; }
+  }
+
   /* ---------- Setups and stops ---------- */
   .bulk { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; padding: 10px 14px; margin-bottom: 12px; border-radius: var(--r-s); background: var(--accent-soft); }
   .bulk b { font-weight: 620; }
@@ -645,6 +693,7 @@
               <h2>Net P&amp;L after charges</h2>
               <div class="hero-num" id="netPnl">–</div>
               <p class="note" id="netHint"></p>
+              <button type="button" class="linkbtn mt-1" id="cardLink" data-report-card="" hidden>Monthly report card</button>
             </div>
             <div class="seg" id="chartSeg" role="group" aria-label="Chart view">
               <button data-view="total" class="on">Running total</button>
@@ -707,7 +756,7 @@
       <div class="calwrap">
         <section class="card" id="calendar">
           <div class="cal-head">
-            <div><h2 id="calTitle"></h2><p class="note" id="calSum"></p></div>
+            <div><h2 id="calTitle"></h2><p class="note" id="calSum"></p><button type="button" class="linkbtn mt-1" id="calCard" data-report-card="" hidden>Report card</button></div>
             <div class="btns">
               <button class="btn ghost icon-only" id="calPrev" aria-label="Previous month"><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg></button>
               <button class="btn ghost icon-only" id="calNext" aria-label="Next month"><svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button>
@@ -880,6 +929,7 @@
 <dialog id="checkDlg" aria-labelledby="checkTitle"></dialog>
 <dialog id="tagDlg" aria-labelledby="tagTitle"></dialog>
 <dialog id="reviewDlg" aria-labelledby="rvTitle"></dialog>
+<dialog id="cardDlg" aria-labelledby="mcTitle"></dialog>
 <dialog id="importDlg" aria-labelledby="impTitle">
   <div class="dlg-head"><h2 id="impTitle">Your files</h2><button class="btn ghost icon-only" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
   <p class="sub">Add tradebooks and ledgers together; the app tells them apart and skips trades it already has. Your files stay in this browser.</p>
@@ -893,9 +943,10 @@
   <div class="files" id="ledList"></div>
 </dialog>
 <input type="file" id="fileInput" accept=".csv,.xlsx,text/csv" multiple hidden>
+<div id="printArea"></div>
 <div id="tip"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
