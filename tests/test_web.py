@@ -67,11 +67,15 @@ class SampleAccount(Browser):
         self.assertIn(f"up ₹{round(r['summary']['pnl']):,} after", text)
         self.assertIn(f"lost ₹{round(-soon['pnl']):,} on {soon['count']} trades", text)
         self.assertIn(f"{len(r['trades'])} invented trades", text)
+        day = next(d for d in r["days"] if d["date"] == "2026-05-07")
+        thing = next(x for x in r["reviews"] if x["date"] == "2026-05-07")["one_thing"]
+        self.assertIn(f"7 May ended up ₹{round(day['pnl']):,}, thanks to", text)
+        self.assertEqual((thing["rule"], "still broke your rule" in thing["why"]), ("cool", True))
 
     def test_it_comes_with_labels_and_a_few_left_to_try(self):
         r = self.ok("/api/report")
         self.assertEqual(len(r["tagging"]["recent"]), 6)
-        self.assertEqual(r["next_steps"][0]["id"], "tag")
+        self.assertEqual([s["id"] for s in r["next_steps"]][:1], ["day"])
         self.assertTrue(r["playbook"])
 
     def test_labels_on_the_sample_never_reach_your_own(self):
@@ -98,6 +102,35 @@ class SampleAccount(Browser):
         r = self.ok("/api/note", {"key": t["note_key"], "mood": None, "text": ""})
         t = next(x for x in r["trades"] if x["note_key"] == t["note_key"])
         self.assertEqual((t["setup"], t["mood"]), (None, None))
+
+
+class AfterMarketReview(Browser):
+    def test_files_are_told_apart_without_saving_anything(self):
+        self.assertEqual(self.ok("/api/file-kind", SAMPLE), {"kind": "tradebook"})
+        self.assertEqual(self.ok("/api/file-kind", LEDGER), {"kind": "ledger"})
+        for data, word in ((b"%PDF-1.7", "PDF"), (b"PK\x03\x04 broken", "couldn't"), (b"", "empty")):
+            r = self.ok("/api/file-kind", data)
+            self.assertIsNone(r["kind"])
+            self.assertIn(word, r["error"])
+        self.assertEqual(os.listdir(self.dir), [])
+
+    def test_finished_days_are_kept_apart_from_the_sample_and_backed_up(self):
+        day = self.ok("/api/report")["reviews"][-1]["date"]
+        r = self.ok("/api/review/done", {"date": day})
+        self.assertTrue(r["reviews"][-1]["reviewed"])
+        self.assertNotIn("day", [s["id"] for s in r["next_steps"]])
+        self.assertEqual(self.ok("/api/backup")["files"], {})
+        r = self.ok("/api/upload", SAMPLE, "mine.csv")
+        self.assertFalse(any(x["reviewed"] for x in r["reviews"]))
+        day = r["reviews"][-1]["date"]
+        self.ok("/api/review/done", {"date": day})
+        backup = json.dumps(self.ok("/api/backup")).encode()
+        self.assertFalse(any(x["reviewed"] for x in self.ok("/api/erase")["reviews"]))
+        self.assertTrue(self.ok("/api/restore", backup)["reviews"][-1]["reviewed"])
+
+    def test_an_unknown_day_is_refused(self):
+        self.assertIn("no trades", self.refused("/api/review/done", {"date": "2020-01-01"}))
+        self.assertIn("no trades", self.refused("/api/review/done", {}))
 
 
 class SavedBeforeTheUpdate(Browser):

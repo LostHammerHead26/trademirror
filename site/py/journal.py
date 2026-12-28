@@ -455,7 +455,8 @@ def build_trips(fills, today: date, per_fill: float = 19.0, exact_day_charges=No
             detail[k] += v
     return trips, open_positions, {"total": sum(day_charges.values()), "source": source, "per_fill": per_fill,
                                    "estimated_days": sum(1 for v in day_source.values() if v in ("estimate", "calculated")),
-                                   "detail": detail}
+                                   "detail": detail,
+                                   "exact_days": {d for d, v in day_source.items() if v not in ("estimate", "calculated")}}
 
 
 # ---------------------------------------------------------------- rules
@@ -602,6 +603,7 @@ def analyze(fills, settings, today: date | None = None, exact_day_charges=None, 
             "date": d.isoformat(), "weekday": d.strftime("%a"), "trades_taken": len(taken),
             "trades_closed": s["trades"], "pnl": s["pnl"], "gross": s["gross"], "charges": s["charges"],
             "charges_detail": day_detail,
+            "charges_exact": bool(closed) and all(x in charges["exact_days"] for t in closed for x in (t["in_date"], t["out_date"])),
             "win_rate": s["win_rate"], "worst_point": round(worst, 2),
             "broke_max_trades": bool(max_trades and len(taken) > max_trades),
             "hit_loss_limit": bool(loss_limit and worst <= -loss_limit),

@@ -21,6 +21,7 @@ import home
 import insights
 import journal
 import playbook
+import review
 import risk
 import simulator
 import tagging
@@ -51,7 +52,7 @@ DEFAULT_SETTINGS = {
 }
 
 FRIENDLY = (journal.TradebookError, risk.StopError, commitments.CommitmentError, simulator.ScenarioError,
-            playbook.CheckError)
+            playbook.CheckError, review.ReviewError)
 
 
 # ---------------------------------------------------------------- storage
@@ -155,6 +156,15 @@ def _commitment(lead):
     return {"kind": m[0], "params": m[1], "note": m[2]} if m else None
 
 
+def review_file(own):
+    """Finished reviews of the sample are kept apart from the visitor's own, and aren't backed up."""
+    return os.path.join(DATA_DIR, "reviews.json" if own else "sample_reviews.json")
+
+
+def finish_review(incoming):
+    review.finish(build_report(), incoming.get("date"), review_file(use_own()))
+
+
 def build_report():
     s = load_settings()
     own = use_own()
@@ -194,6 +204,7 @@ def build_report():
     report["discipline"]["level"] = audit.level(report["discipline"]["score"])
     report["milestones"] = audit.milestones(trades, report["discipline"])
     report.update({"settings": s, "source": source, "has_upload": own, "skipped_rows": skipped})
+    report["reviews"] = review.build(report, review.load(review_file(own)))
     report["next_steps"] = home.steps(report)
     return report
 
@@ -252,6 +263,15 @@ def check_file_type(data):
         raise journal.TradebookError("This is a PDF. Download the Excel or CSV version from your broker instead.")
 
 
+def file_kind(data):
+    """Tradebook or ledger? Reads the file and saves nothing."""
+    try:
+        check_file_type(data)
+        return {"kind": uploads.kind_of(data)}
+    except journal.TradebookError as e:
+        return {"kind": None, "error": str(e)}
+
+
 def add_file(kind, data, name):
     check_file_type(data)
     try:
@@ -267,7 +287,7 @@ def add_file(kind, data, name):
 
 BACKUP_FORMAT = "trademirror-backup"
 JSON_FILES = {"settings.json": dict, "uploads.json": list, "notes.json": dict, "trade_tags.json": dict,
-              "commitments.json": (dict, list), "scenarios.json": (dict, list)}
+              "commitments.json": (dict, list), "scenarios.json": (dict, list), "reviews.json": dict}
 UPLOAD_NAME = re.compile(r"(tradebook|ledger)-[0-9]{8}-[0-9]{6}-[0-9a-f]{6}\.(csv|xlsx)")
 BAD_BACKUP = "That isn't a TradeMirror backup, or it's damaged. Nothing was changed."
 
@@ -412,6 +432,7 @@ CHANGES = {
     "/api/commitment/repeat": lambda i: commitments.repeat(str(i.get("id") or "")),
     "/api/scenario/save": _save_scenario,
     "/api/scenario/delete": lambda i: simulator.delete(str(i.get("id") or "")),
+    "/api/review/done": finish_review,
     "/api/erase": lambda i: _clear_data(),
 }
 
@@ -426,6 +447,8 @@ def _route(path, body, name):
         return add_file("tradebook", body, name)
     if path == "/api/upload-ledger":
         return add_file("ledger", body, name)
+    if path == "/api/file-kind":
+        return file_kind(body)
     if path == "/api/check":
         return _check(_json(body))
     if path == "/api/simulate":

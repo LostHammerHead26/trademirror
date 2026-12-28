@@ -329,6 +329,31 @@
   @media (hover: none), (max-width: 600px) { .tq-opts kbd { display: none; } }
   @media (max-width: 420px) { .tq-opts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
+  /* ---------- After-market review ---------- */
+  #reviewDlg { width: min(600px, calc(100vw - 24px)); max-height: 92dvh; border-radius: 18px; padding: 22px; overflow-y: auto; }
+  #reviewDlg h2:focus { outline: none; }
+  #impMsg, #impBad, #rvMsg, #rvBad { white-space: pre-line; overflow-wrap: anywhere; }
+  .rv-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0 20px; padding: 0; list-style: none; }
+  .rv-steps button { width: 100%; border: 0; border-top: 3px solid var(--line); background: none; padding: 8px 0 0; text-align: left; color: var(--muted); font-size: 13px; font-weight: 560; }
+  .rv-steps button.done { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+  .rv-steps button[aria-current] { border-color: var(--accent); color: var(--ink); }
+  .rv-steps button:disabled { opacity: .55; cursor: not-allowed; }
+  .rv-day { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 4px; }
+  .rv-day h3 { font-size: 19px; }
+  .rv-day .btns { flex-wrap: nowrap; }
+  .rv-row { display: grid; grid-template-columns: minmax(0, 1fr) 150px 150px; gap: 8px 10px; align-items: center; padding: 11px 0; border-top: 1px solid var(--grid); }
+  .rv-row b, .rv-solo b { font-weight: 580; display: block; overflow-wrap: anywhere; }
+  .rv-row .field { width: 100%; min-width: 0; min-height: 42px; }
+  .rv-rule { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 11px 0; border-top: 1px solid var(--grid); }
+  .rv-rule b { font-weight: 580; }
+  .rv-rule .note { grid-column: 1 / -1; }
+  .rv-one { margin: 18px 0; padding: 18px; border-radius: var(--r); background: var(--accent-soft); }
+  .rv-one .kicker { font-size: 13px; font-weight: 600; color: var(--muted); }
+  .rv-one h3 { font-size: 19px; margin: 4px 0 6px; text-wrap: balance; }
+  .rv-one .note { margin-top: 8px; color: var(--ink); opacity: .82; }
+  .rv-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; position: sticky; bottom: -22px; margin: 20px 0 -22px; padding: 14px 0 18px; background: var(--surface); border-top: 1px solid var(--line); }
+  @media (max-width: 600px) { .rv-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rv-row > div { grid-column: 1 / -1; } }
+
   /* ---------- Setups and stops ---------- */
   .bulk { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; padding: 10px 14px; margin-bottom: 12px; border-radius: var(--r-s); background: var(--accent-soft); }
   .bulk b { font-weight: 620; }
@@ -854,22 +879,23 @@
 <dialog id="panel" aria-label="Details"></dialog>
 <dialog id="checkDlg" aria-labelledby="checkTitle"></dialog>
 <dialog id="tagDlg" aria-labelledby="tagTitle"></dialog>
+<dialog id="reviewDlg" aria-labelledby="rvTitle"></dialog>
 <dialog id="importDlg" aria-labelledby="impTitle">
   <div class="dlg-head"><h2 id="impTitle">Your files</h2><button class="btn ghost icon-only" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
-  <p class="sub">Each tradebook you add joins your history; trades already saved are skipped. Your files stay in this browser.</p>
-  <button class="drop" id="drop"><b>Add tradebooks: choose files, or drop them here</b><span class="note">Excel or CSV from your broker: today's, a week's or a whole year's.</span></button>
+  <p class="sub">Add tradebooks and ledgers together; the app tells them apart and skips trades it already has. Your files stay in this browser.</p>
+  <button class="drop" data-pick-files><b>Choose files, or drop them here</b><span class="note">Excel or CSV from your broker: today's, a week's or a whole year's.</span></button>
   <div class="msg ok" id="impMsg" role="status" hidden></div>
-  <button class="btn" id="impTag" data-tag-open="recent" style="margin:-6px 0 18px" hidden></button>
+  <div class="msg err" id="impBad" role="alert" hidden></div>
+  <button class="btn" id="impReview" data-review="" style="margin:-6px 0 18px" hidden></button>
   <h3>Tradebooks</h3><div class="files" id="tbList"></div>
-  <div class="row-top" style="margin-top:22px;align-items:center"><h3>Ledgers, for exact charges</h3><button class="btn ghost" id="ledgerBtn">Add ledger</button></div>
+  <h3 style="margin-top:22px">Ledgers, for exact charges</h3>
   <p class="note" id="ledgerText" style="margin-top:4px"></p>
   <div class="files" id="ledList"></div>
-  <input type="file" id="fileInput" accept=".csv,.xlsx,text/csv" multiple hidden>
-  <input type="file" id="ledgerInput" accept=".csv,.xlsx,text/csv" hidden>
 </dialog>
+<input type="file" id="fileInput" accept=".csv,.xlsx,text/csv" multiple hidden>
 <div id="tip"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>

@@ -111,6 +111,21 @@ def _parse(kind, data):
     return led, {"first": days[0], "last": days[-1], "count": len(days)}
 
 
+def kind_of(data):
+    """Tell a tradebook from a ledger by what's inside. Raises TradebookError if it's neither."""
+    problems = []
+    for kind in KINDS:
+        try:
+            _parse(kind, data)
+            return kind
+        except journal.TradebookError as e:
+            problems.append(str(e))
+        except Exception:   # a damaged or unusual file must never show a technical error
+            raise journal.TradebookError("That file couldn't be read. It may be damaged, or not a tradebook or ledger.")
+    as_trades, as_ledger = problems
+    raise journal.TradebookError(as_trades if as_ledger.startswith("That doesn't look like") else as_ledger)
+
+
 def _store(kind, data, name, meta):
     stamp = datetime.now()
     fname = f"{kind}-{stamp:%Y%m%d-%H%M%S}-{secrets.token_hex(3)}" + (".xlsx" if data[:2] == b"PK" else ".csv")
@@ -187,7 +202,7 @@ def add(kind, data, name):
         if kind == "ledger":
             item = _store(kind, data, name, meta)
             return {"kind": kind, "stored": True, "id": item["id"], "added": meta["count"], "total": meta["count"],
-                    "new_dates": [], "message": f"Ledger added: exact charges for {meta['count']} trading days."}
+                    "new_dates": [], "message": f"Ledger added: exact charges for {_plural(meta['count'], 'trading day', 'trading days')}."}
         existing, _ = combined_fills()
         added, dates = new_fills(existing, parsed[0])
         if not added:

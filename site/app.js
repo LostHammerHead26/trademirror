@@ -30,7 +30,7 @@ const picked = new Set();   // note keys of trades selected for bulk tagging
 let filter = blank(), sort = { key: "entry", dir: -1 };
 
 /* Requests go to a background worker in this browser (worker.js), never to a server. */
-const engine = new Worker("worker.js?v=4", { type: "module" }), waiting = new Map();
+const engine = new Worker("worker.js?v=5", { type: "module" }), waiting = new Map();
 let engineFailed = false, nextId = 1;
 const START_ERROR = "The app couldn't start. Check your internet connection and reload the page. It needs an up-to-date Chrome, Edge, Firefox or Safari.";
 function failEngine() {
@@ -115,13 +115,13 @@ function renderOverview(r) {
 }
 
 /* The Overview's two side cards: one thing to do, one habit to fix. */
-const STEP_BTN = { tag: `data-tag-open="recent"`, add: `data-step="add"`, review: `data-go="commitSec"`, choose: `data-go="commitSec"` };
+const STEP_BTN = { day: `data-review=""`, tag: `data-tag-open="recent"`, add: `data-step="add"`, review: `data-go="commitSec"`, choose: `data-go="commitSec"` };
 function renderAction(r) {
   const [now, then] = r.next_steps, A = r.source !== "sample" && r.commitments && r.commitments.active;
   const [c, l] = A ? COMMIT_BADGE[A.status] || ["", A.status] : [];
   $("actionCard").innerHTML = `<h2 class="kicker">One thing to do</h2>` + (now
     ? `<h3>${esc(now.title)}</h3><p class="note">${esc(now.text)}</p><button class="btn" ${STEP_BTN[now.id]}>${esc(now.button)}</button>`
-    : `<h3>You're up to date</h3><p class="note">Nothing to do until you add new trades.</p>`)
+    : `<h3>You're up to date</h3><p class="note">After the market closes, add the day's files to review it.</p><button class="btn ghost" data-review="files">Add today's files</button>`)
     + (then ? `<p class="note foot">Then: <button class="linkbtn" ${STEP_BTN[then.id]}>${esc(then.title)}</button></p>` : "")
     + (A ? `<div class="foot"><p class="note">${A.status === "upcoming" ? "Next week's" : "This week's"} commitment: ${esc(A.text)}.</p><div class="btns" style="margin-top:8px;align-items:center"><span class="badge ${c}">${l}</span><button class="linkbtn" data-go="commitSec">Details</button></div></div>` : "");
 }
@@ -843,18 +843,130 @@ $("tagDlg").addEventListener("keydown", e => {
   if (b) { e.preventDefault(); b.click(); }
 });
 
+/* ---------- After-market review ----------
+   Three steps for one trading day: add the files, tag the trades, then see which rules held and one
+   thing to work on. The day's result is shown only on the last step, so it can't sway the tags. */
+let rv = null;
+const rvDay = () => report.reviews.find(x => x.date === rv.date);
+const rvTodo = date => [...report.tagging.recent, ...report.tagging.older].filter(c => c.in_date === date).sort((a, b) => a.entry < b.entry ? -1 : a.entry > b.entry ? 1 : a.ids[0] - b.ids[0]);
+const RV_BADGE = { kept: ["good", "Kept"], broken: ["flag", "Broken"], not_tested: ["", "Not tested"], unknown: ["", "Can't tell"] };
+function openReview(date, step) {
+  document.querySelectorAll("dialog[open]").forEach(d => d.close());
+  const last = report.reviews[report.reviews.length - 1];
+  rv = { step: 1, date: null, msg: "", bad: "", busy: false };
+  if (last) rvPick(report.reviews.some(x => x.date === date) ? date : last.date);
+  if (step || !last) rv.step = step || 1;
+  drawReview(); $("reviewDlg").showModal(); rvFocus();
+}
+function rvPick(date) {   // a day with trades to tag starts there, so its result stays hidden until you've answered
+  rv.date = date; rv.tags = {}; rv.all = { setup: "", mood: "" }; rv.step = rvTodo(date).length ? 2 : 3;
+}
+function rvFocus() { $("reviewDlg").scrollTop = 0; $("rvTitle").focus({ preventScroll: true }); }
+function rvStep(n) { rv.step = n; drawReview(); rvFocus(); }
+const rvPicked = c => { const t = rv.tags[c.ids[0]] || {}; return { setup: t.setup ?? (c.setup || rv.all.setup), mood: t.mood ?? (c.mood || rv.all.mood) }; };
+const rvChips = (kind, title, opts, on) => `<p class="tq-q" id="rvQ${kind}">${title}</p><div class="tq-opts" role="group" aria-labelledby="rvQ${kind}">${opts.map(([v, l]) => `<button type="button" class="${v === "none" ? "plain" : ""}" data-rv-all="${kind}" data-val="${esc(v)}" aria-pressed="${on === v}">${esc(l)}</button>`).join("")}</div>`;
+function drawReview() {
+  const n = report.reviews.length, i = report.reviews.findIndex(x => x.date === rv.date);
+  const steps = ["Files", "Tag", "Result"].map((l, k) => `<li><button type="button" data-rv-step="${k + 1}" class="${k + 1 < rv.step ? "done" : ""}" ${k + 1 === rv.step ? `aria-current="step"` : ""} ${k && !n ? "disabled" : ""}>${k + 1}. ${l}</button></li>`).join("");
+  const arrow = (d, l, icon) => `<button type="button" class="btn ghost icon-only" data-rv-date="${d || ""}" aria-label="${l}" ${d ? "" : "disabled"}><svg class="icon" aria-hidden="true"><use href="#${icon}"/></svg></button>`;
+  const day = rv.step > 1 ? `<div class="rv-day"><h3>${fmtLong(rv.date)}</h3><div class="btns">${arrow((report.reviews[i - 1] || {}).date, "Previous trading day", "i-left")}${arrow((report.reviews[i + 1] || {}).date, "Next trading day", "i-right")}</div></div>` : "";
+  $("reviewDlg").innerHTML = `<div class="dlg-head"><h2 id="rvTitle" tabindex="-1">After-market review</h2>${closeBtn}</div><ol class="rv-steps">${steps}</ol>${day}` + [rvFiles, rvTag, rvResult][rv.step - 1]();
+}
+function rvFiles() {
+  return `<p class="sub">Add today's tradebook and your ledger together. The app works out which is which, and skips trades it already has.</p>
+    <button type="button" class="drop" data-pick-files><b>Choose files, or drop them here</b><span class="note">Excel or CSV from your broker. The ledger is optional: it makes the charges exact.</span></button>
+    <div class="msg ok" id="rvMsg" role="status" ${rv.msg ? "" : "hidden"}>${esc(rv.msg)}</div>
+    <div class="msg err" id="rvBad" role="alert" ${rv.bad ? "" : "hidden"}>${esc(rv.bad)}</div>
+    ${rv.date ? `<div class="rv-foot"><span class="note">${report.source === "sample" ? "Made-up sample trades until you add a file." : ""}</span><button type="button" class="btn ${rv.msg ? "" : "ghost"}" data-rv-date="${rv.date}">Continue with ${fmtDate(rv.date)}</button></div>` : ""}`;
+}
+function rvTag() {
+  const list = rvTodo(rv.date), names = [...report.settings.setups];
+  if (!list.length) return `<p class="sub">Every trade you opened this day is tagged.</p><div class="rv-foot"><span></span><button type="button" class="btn" data-rv-step="3">See the day</button></div>`;
+  list.forEach(c => { if (c.setup && !names.includes(c.setup)) names.push(c.setup); });
+  const setups = names.map(x => [x, x]), moods = [...Object.entries(report.moods), ["none", "Don't remember"]], one = list.length === 1;
+  const now = one ? rvPicked(list[0]) : rv.all;
+  const facts = c => `<b>${esc(c.name)}</b><span class="note">${c.direction === "LONG" ? "Bought" : "Sold"} ${c.qty} at ${price(c.avg_entry)}${c.time_known ? ", " + fmtTime(c.entry) : ""}${c.expiry_day ? ", expired that day" : ""}${c.parts > 1 ? `, closed in ${c.parts} parts` : ""}</span>`;
+  const pick = (c, k, opts, empty) => `<select class="field" data-rv-one="${k}" data-id="${c.ids[0]}" aria-label="${empty} for ${esc(c.name)}${c.time_known ? " at " + fmtTime(c.entry) : ""}"><option value="">${empty}</option>${opts.map(([v, l]) => `<option value="${esc(v)}" ${rvPicked(c)[k] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+  return `<p class="sub">${one ? "One trade to tag." : `${list.length} trades to tag. Pick what fits most of them, then change any that were different in the list below.`} The day's result comes next, so it can't sway your answers.</p>
+    ${one ? `<div class="rv-solo" style="margin-top:14px">${facts(list[0])}</div>` : ""}
+    ${rvChips("setup", one ? "What was the setup?" : "Setup for all of them", setups, now.setup)}
+    ${rvChips("mood", one ? "How were you feeling?" : "Mood for all of them", moods, now.mood)}
+    ${one ? "" : `<div style="margin-top:20px">${list.map(c => `<div class="rv-row"><div>${facts(c)}</div>${pick(c, "setup", setups, "Setup")}${pick(c, "mood", moods, "Mood")}</div>`).join("")}</div>`}
+    <div class="rv-foot"><button type="button" class="linkbtn" data-rv-step="3">Skip tagging</button><button type="button" class="btn" id="rvSave">Save and see the day</button></div>`;
+}
+function rvResult() {
+  const d = report.days.find(x => x.date === rv.date), v = rvDay(), t = v.one_thing, C = report.commitments, left = rvTodo(rv.date).length;
+  const A = report.source !== "sample" && C && C.active, inWeek = A && A.week_start <= rv.date && rv.date <= A.week_end;
+  const canCommit = t && t.commitment && report.source !== "sample" && C && !C.active;
+  const cost = v.broke.count ? `<p class="mt-1">${plural(v.broke.count, "trade")} broke a rule, netting <b class="${cls(v.broke.net)}">${inr(v.broke.net)}</b>.${v.broke.others ? ` Your other ${plural(v.broke.others, "trade")} netted <b class="${cls(v.broke.others_net)}">${inr(v.broke.others_net)}</b>.` : ""}</p>` : "";
+  return `<div class="amount-l ${cls(d.pnl)}">${inr(d.pnl)}</div>
+    <p class="note">${d.trades_closed ? `After ${inr(d.charges, false)} in charges (${d.charges_exact ? "exact" : "estimated"}). ${plural(d.trades_closed, "trade")} closed, won ${pct(d.win_rate)}.` : "No trades closed this day, so there's no result yet."} <button type="button" class="linkbtn" data-day="${rv.date}">See the trades</button></p>
+    ${left ? `<p class="note mt-1">${plural(left, "trade")} still ${left === 1 ? "needs" : "need"} a setup or mood. <button type="button" class="linkbtn" data-rv-step="2">Tag ${left === 1 ? "it" : "them"}</button></p>` : ""}
+    ${t ? `<div class="rv-one"><p class="kicker">One thing for your next trading day</p><h3>${esc(t.title)}</h3><p>${esc(t.why)}</p>
+      ${t.history ? `<p class="note">${esc(t.history.text)}${CONF[t.history.conf] ? ` ${CONF[t.history.conf]}.` : ""}</p>` : ""}
+      ${canCommit ? `<button type="button" class="btn ghost" style="margin-top:12px" id="rvCommit">Make it a commitment</button>` : ""}</div>` : ""}
+    <h3 style="margin:18px 0 8px">Your rules</h3>
+    ${v.rules.map(r => `<div class="rv-rule"><b>${esc(r.name)}</b><span class="badge ${RV_BADGE[r.status][0]}">${RV_BADGE[r.status][1]}</span><span class="note">${esc(r.text)}</span></div>`).join("")}
+    ${cost}
+    ${v.before ? `<p class="note mt-1">After ${fmtDate(v.before.date)}, the one thing was: ${esc(v.before.title.replace(/^[A-Z]/, x => x.toLowerCase()))}. This day: <b>${{ kept: "kept", broken: "broken again", not_tested: "not tested", unknown: "can't tell" }[v.before.status]}</b>.</p>` : ""}
+    ${inWeek ? `<p class="note mt-1">This week's commitment: ${esc(A.text)}. <span class="badge ${(COMMIT_BADGE[A.status] || [""])[0]}">${(COMMIT_BADGE[A.status] || ["", A.status])[1]}</span></p>` : ""}
+    <div class="rv-foot"><span class="note">${v.reviewed ? "You've reviewed this day." : ""}</span>${v.reviewed ? `<button type="button" class="btn" data-close>Close</button>` : `<button type="button" class="btn" id="rvDone">Finish review</button>`}</div>`;
+}
+async function rvSave() {
+  if (rv.busy) return;
+  const list = rvTodo(rv.date), items = [];
+  for (const c of list) {
+    const p = rvPicked(c), none = p.mood === "none", setup = p.setup || null, mood = none ? null : p.mood || null;
+    if (!setup && !mood) continue;                        // left blank: it stays on your list to tag later
+    // "Don't remember" keeps the setup and stops asking about the mood
+    c.keys.forEach(k => items.push({ key: k, setup, mood, skipped: none && !!setup }));
+  }
+  if (!items.length) { toast("Pick a setup or a mood first, or skip tagging."); return; }
+  rv.busy = true; $("rvSave").disabled = true;
+  const r = await post("/api/tags/quick", { items });
+  rv.busy = false; if (!r) return;                        // the error is shown on the page, and nothing was saved
+  render(r); rv.tags = {}; rv.all = { setup: "", mood: "" };
+  const left = rvTodo(rv.date).length;
+  toast(left ? `Saved. ${plural(left, "trade")} left for later.` : "Saved.");
+  rvStep(3);
+}
+$("reviewDlg").addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b || b.disabled || !rv) return;
+  const d = b.dataset;
+  if (d.rvStep) rvStep(+d.rvStep);
+  else if (d.rvDate) { rvPick(d.rvDate); drawReview(); rvFocus(); }
+  else if (d.rvAll) {
+    const list = rvTodo(rv.date), k = d.rvAll, only = list.length === 1 && (rv.tags[list[0].ids[0]] = rv.tags[list[0].ids[0]] || {});
+    const v = (only ? rvPicked(list[0])[k] : rv.all[k]) === d.val ? "" : d.val;   // tapping it again clears it
+    if (only) only[k] = v; else rv.all[k] = v;
+    $("reviewDlg").querySelectorAll(`[data-rv-all="${k}"]`).forEach(x => x.setAttribute("aria-pressed", x.dataset.val === v));
+    $("reviewDlg").querySelectorAll(`[data-rv-one="${k}"]`).forEach(s => { s.value = rvPicked(list.find(c => c.ids[0] === +s.dataset.id))[k]; });
+  }
+  else if (b.id === "rvSave") rvSave();
+  else if (b.id === "rvDone") {
+    b.disabled = true; const r = await post("/api/review/done", { date: rv.date });
+    if (r) { render(r); $("reviewDlg").close(); toast(`Review of ${fmtDate(rv.date)} finished.`); }
+  }
+  else if (b.id === "rvCommit") { const t = rvDay().one_thing; $("reviewDlg").close(); go("commitSec"); showCommitForm(t.commitment.kind, t.commitment.params, "", true); }
+});
+$("reviewDlg").addEventListener("change", e => {
+  const s = e.target.closest("[data-rv-one]"); if (!s) return;
+  (rv.tags[s.dataset.id] = rv.tags[s.dataset.id] || {})[s.dataset.rvOne] = s.value;   // your own choice stays when "all of them" changes
+});
+$("panel").addEventListener("close", () => { if ($("reviewDlg").open) drawReview(); });   // a trade opened from the review may have changed
+
 /* ---------- Your files ---------- */
 function renderFiles(r) {
   const files = r.files || { tradebook: [], ledger: [] }, y = { day: "numeric", month: "short", year: "numeric" };
   const row = (f, count) => `<div class="file"><span><b>${esc(f.name)}</b><br><span class="note">${f.first === f.last ? fmt(f.first, y) : `${fmt(f.first, { day: "numeric", month: "short" })} to ${fmt(f.last, y)}`} · ${count(f.count)} · added ${fmtDate(f.added)}</span></span><button class="btn ghost" data-remove-file="${esc(f.id)}" data-name="${esc(f.name)}">Remove</button></div>`;
   $("tbList").innerHTML = files.tradebook.length ? files.tradebook.map(f => row(f, n => n === 1 ? "1 buy or sell" : `${n} buys and sells`)).join("") : `<p class="note empty">None yet. Until you add one, the app shows made-up sample trades.</p>`;
   $("ledList").innerHTML = files.ledger.map(f => row(f, n => plural(n, "trading day"))).join("");
-  $("ledgerText").textContent = files.ledger.length ? "For each day, the most recently added ledger is used." : "Optional. Your broker's financial ledger gives the exact charges for each day; otherwise they're estimated.";
+  $("ledgerText").textContent = files.ledger.length ? "For each day, the most recently added ledger is used." : "Optional. Add your broker's financial ledger the same way: it gives the exact charges for each day; otherwise they're estimated.";
 }
 async function removeFile(id, name) {
   if (!confirm(`Remove “${name}” from your journal?\n\nIts trades leave your history unless another file has them. Your notes are kept. The original file on your device isn't touched.`)) return;
   const r = await post("/api/files/remove", { id });
-  if (r) { filter = blank(); render(r); $("impTag").hidden = true; $("impMsg").className = "msg ok"; $("impMsg").hidden = false; $("impMsg").textContent = `Removed “${name}”.`; }
+  if (r) { filter = blank(); render(r); $("impReview").hidden = $("impBad").hidden = true; $("impMsg").hidden = false; $("impMsg").textContent = `Removed “${name}”.`; }
 }
 
 /* ---------- Actions ---------- */
@@ -899,24 +1011,39 @@ document.querySelectorAll("#chartSeg button").forEach(b => b.onclick = () => { c
 $("calPrev").onclick = () => shiftMonth(-1); $("calNext").onclick = () => shiftMonth(1);
 
 const sendFile = (path, f) => f.arrayBuffer().then(b => api(path, b, f.name));
-// Several files are added one after another; the message lists what each one did.
-async function addFiles(list, path) {
-  const box = $("impMsg"), lines = [];
-  let last = null;
-  for (const f of list) {
-    box.className = "msg ok"; box.hidden = false; box.textContent = `Adding ${f.name}…`;
-    const r = await sendFile(path, f);
-    if (!r) { if (!$("importDlg").open) $("importDlg").showModal(); box.className = "msg err"; box.hidden = false; box.textContent = `${f.name}: ${$("error").textContent}`; $("error").hidden = true; return; }
-    last = r; const u = r.upload_result;
-    lines.push((list.length > 1 ? `${f.name}: ` : "") + u.message);
+// Tradebooks and ledgers can be added together: each file is recognised first, then ledgers go in before
+// trades, so the charges are already exact when the trades arrive. A file that can't be used doesn't stop the others.
+async function addFiles(list, say) {
+  const files = [...list], many = files.length > 1, good = [], lines = [], bad = [];
+  if (!files.length) return null;
+  let last = null, date = null;
+  say(files.length === 1 ? `Reading ${files[0].name}…` : `Reading ${files.length} files…`);
+  for (const f of files) {
+    const k = await sendFile("/api/file-kind", f); if (!k) return null;
+    if (k.kind) good.push({ f, kind: k.kind }); else bad.push(`${f.name}: ${k.error}`);
   }
-  if (!last) return;
-  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear this data
-  filter = blank(); render(last);
-  box.hidden = false; box.textContent = lines.join(" ");
-  const nTag = last.tagging.recent.length, added = path === "/api/upload" && last.upload_result.stored;
-  $("impTag").hidden = !(nTag && added); $("impTag").textContent = `Tag ${plural(nTag, "recent trade")}`;
-  toast(lines[lines.length - 1]);
+  good.sort((a, b) => (a.kind === "ledger" ? 0 : 1) - (b.kind === "ledger" ? 0 : 1));
+  for (const { f, kind } of good) {
+    say(`Adding ${f.name}…`);
+    const r = await sendFile(kind === "ledger" ? "/api/upload-ledger" : "/api/upload", f);
+    if (!r) { bad.push(`${f.name}: ${$("error").textContent}`); $("error").hidden = true; continue; }
+    last = r; const u = r.upload_result;
+    lines.push((many ? `${f.name}: ` : "") + u.message);
+    for (const d of u.new_dates || []) if ((!date || d > date) && r.reviews.some(x => x.date === d)) date = d;
+  }
+  if (last) { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); filter = blank(); render(last); toast(lines[lines.length - 1]); }
+  say(lines.join("\n"), bad.join("\n"));
+  return { date };
+}
+// Messages go to the window the files were added from: what was added in one box, what couldn't be in another.
+const sayImport = (text, bad = "") => { if (!$("importDlg").open) $("importDlg").showModal(); for (const [id, x] of [["impMsg", text], ["impBad", bad]]) { $(id).hidden = !x; $(id).textContent = x; } };
+const sayReview = (text, bad = "") => { if (!$("reviewDlg").open) $("reviewDlg").showModal(); rv.msg = text; rv.bad = bad; drawReview(); };
+async function takeFiles(list) {
+  if (addFiles.busy) return; addFiles.busy = true;
+  try {
+    if ($("reviewDlg").open) { const out = await addFiles(list, sayReview); if (out && out.date) { rv.date = out.date; drawReview(); } else if (out && !rv.date && report.reviews.length) { rv.date = report.reviews[report.reviews.length - 1].date; drawReview(); } }
+    else { $("impReview").hidden = true; const out = await addFiles(list, sayImport); if (out && out.date) { $("impReview").hidden = false; $("impReview").dataset.review = out.date; $("impReview").textContent = `Review ${fmtDate(out.date)}`; } }
+  } finally { addFiles.busy = false; }
 }
 /* ---------- Backup, restore, erase ---------- */
 $("backupBtn").onclick = async () => {
@@ -936,12 +1063,12 @@ $("eraseBtn").onclick = async () => {
   if (!confirm("Erase everything?\n\nYour trades, ledgers, notes and settings are deleted from this browser. This can't be undone unless you have a backup.")) return;
   const r = await post("/api/erase"); if (r) { filter = blank(); render(r); toast("Everything was erased."); }
 };
-$("importBtn").onclick = () => { $("impMsg").hidden = true; $("impTag").hidden = true; $("importDlg").showModal(); };
-$("drop").onclick = () => $("fileInput").click();
-$("fileInput").onchange = async e => { const fs = [...e.target.files]; e.target.value = ""; await addFiles(fs, "/api/upload"); };
-["dragover", "dragleave", "drop"].forEach(n => $("importDlg").addEventListener(n, e => { e.preventDefault(); $("drop").classList.toggle("over", n === "dragover"); if (n === "drop") addFiles([...e.dataTransfer.files], "/api/upload"); }));
-$("ledgerBtn").onclick = () => $("ledgerInput").click();
-$("ledgerInput").onchange = async e => { const fs = [...e.target.files]; e.target.value = ""; await addFiles(fs, "/api/upload-ledger"); };
+$("importBtn").onclick = () => { $("impMsg").hidden = $("impBad").hidden = $("impReview").hidden = true; $("importDlg").showModal(); };
+$("fileInput").onchange = async e => { const fs = [...e.target.files]; e.target.value = ""; await takeFiles(fs); };
+for (const id of ["importDlg", "reviewDlg"]) ["dragover", "dragleave", "drop"].forEach(n => $(id).addEventListener(n, e => {
+  e.preventDefault(); const z = $(id).querySelector(".drop"); if (z) z.classList.toggle("over", n === "dragover");
+  if (n === "drop") takeFiles([...e.dataTransfer.files]);
+}));
 
 const setFilter = (k, v) => { filter[k] = v; renderTrades(); };
 $("fText").oninput = e => setFilter("text", e.target.value); $("fResult").onchange = e => setFilter("result", e.target.value);
@@ -961,6 +1088,9 @@ document.addEventListener("click", async e => {
     return;
   }
   if (e.target.closest('[data-step="add"]')) { $("importBtn").click(); return; }
+  if (e.target.closest("[data-pick-files]")) { $("fileInput").click(); return; }
+  const rOpen = e.target.closest("[data-review]");
+  if (rOpen) { const v = rOpen.dataset.review; openReview(v, v === "files" ? 1 : 0); return; }
   const tOpen = e.target.closest("[data-tag-open]");
   if (tOpen) { openTagging(tOpen.dataset.tagOpen); return; }
   const sAct = e.target.closest("[data-sim-load],[data-sim-del]");

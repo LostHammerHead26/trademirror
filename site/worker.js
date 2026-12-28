@@ -1,9 +1,9 @@
 /* Runs the Python calculations in the background, inside this browser.
    Your data lives in the browser's own storage (IndexedDB) and is never sent anywhere. */
 const ENGINE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
-// The page asks for this file as worker.js?v=4, and the files below carry the same number, so a browser never
+// The page asks for this file as worker.js?v=5, and the files below carry the same number, so a browser never
 // mixes saved copies from two versions. Raise it in index.html and app.js with each update.
-const MODULES = ["journal", "audit", "insights", "combos", "commitments", "risk", "simulator", "uploads", "tagging", "playbook", "home", "web"];
+const MODULES = ["journal", "audit", "insights", "combos", "commitments", "risk", "simulator", "uploads", "tagging", "playbook", "review", "home", "web"];
 
 let py, handle;
 
@@ -42,7 +42,7 @@ onmessage = ({ data: { id, path, body, name } }) => {
     const args = py.toPy(new Uint8Array(body || 0)), res = handle(path, args, name || "");
     const [ok, text] = res.toJs();
     res.destroy(); args.destroy();
-    if (path !== "/api/report" && path !== "/api/simulate" && path !== "/api/check" && path !== "/api/backup") {
+    if (path !== "/api/report" && path !== "/api/simulate" && path !== "/api/check" && path !== "/api/file-kind" && path !== "/api/backup") {
       try { await sync(false); }
       catch (e) {
         console.error(e);
