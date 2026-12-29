@@ -79,6 +79,8 @@ class SampleAccount(Browser):
         self.assertEqual((loss["time"], soon["time"], len(soon["broke"]), win["trade_ids"]), ("10:02", "10:09", 1, soon["trade_ids"]))
         self.assertIn(f"went on to make ₹{round(win['net']):,}", text)
         self.assertIn(f"down ₹{round(-soon['booked']):,} and", text)
+        self.assertIn(f"The trade made ₹{round(win['net']):,} and the mood picked is Frustrated", text)
+        self.assertEqual({x["mood"] for x in r["trades"] if x["id"] in soon["trade_ids"]}, {"frustrated"})
 
     def test_the_report_cards_cover_the_whole_sample(self):
         r = self.ok("/api/report")
@@ -153,6 +155,47 @@ class AfterMarketReview(Browser):
     def test_an_unknown_day_is_refused(self):
         self.assertIn("no trades", self.refused("/api/review/done", {"date": "2020-01-01"}))
         self.assertIn("no trades", self.refused("/api/review/done", {}))
+
+
+class ChartPictures(Browser):
+    JPEG = base64.b64encode(b"\xff\xd8\xff\xe0" + b"chart" * 50 + b"\xff\xd9").decode()
+
+    def charts(self, report):
+        """Different pictures shown: an entry closed in parts shares one."""
+        return sorted({t["chart"] for t in report["trades"] if t["chart"]})
+
+    def test_own_pictures_are_kept_apart_from_the_sample_and_backed_up(self):
+        sample = self.ok("/api/report")["trades"][0]["note_key"]
+        self.assertEqual(len(self.charts(self.ok("/api/picture/add", {"key": sample, "image": self.JPEG}))), 1)
+        self.assertEqual(self.ok("/api/backup")["files"], {})
+        own = self.ok("/api/upload", SAMPLE, "mine.csv")
+        self.assertEqual(self.charts(own), [])
+        key = own["trades"][-1]["note_key"]
+        ref = self.charts(self.ok("/api/picture/add", {"key": key, "image": self.JPEG}))[0]
+        self.assertTrue(self.ok("/api/picture", {"chart": ref})["image"].endswith(self.JPEG))
+        backup = self.ok("/api/backup")
+        self.assertEqual([v for k, v in backup["files"].items() if k.startswith("pictures/")], [self.JPEG])
+        self.assertEqual(self.charts(self.ok("/api/erase")), [])
+        self.assertEqual(os.listdir(self.dir), [])
+        again = self.ok("/api/restore", json.dumps(backup).encode())
+        self.assertIn(key, [t["note_key"] for t in again["trades"] if t["chart"]])
+        self.assertEqual(len(self.charts(again)), 1)
+        self.assertTrue(self.ok("/api/picture", {"chart": self.charts(again)[0]})["image"].endswith(self.JPEG))
+        self.assertEqual(self.charts(self.ok("/api/picture/remove", {"key": key})), [])
+
+    def test_a_backup_with_a_bad_picture_changes_nothing(self):
+        own = self.ok("/api/upload", SAMPLE, "mine.csv")
+        self.ok("/api/picture/add", {"key": own["trades"][0]["note_key"], "image": self.JPEG})
+        good, before = self.ok("/api/backup"), self.ok("/api/report")
+        svg = base64.b64encode(b"<svg onload='x'/>").decode()
+        for name, data in (("pictures/" + "a" * 32 + ".jpg", svg), ("pictures/../notes.jpg", self.JPEG),
+                           ("pictures/" + "a" * 32 + ".svg", self.JPEG), ("sample_pictures/" + "a" * 32 + ".jpg", self.JPEG)):
+            bad = {**good, "files": {**good["files"], name: data}}
+            self.assertEqual(self.refused("/api/restore", json.dumps(bad).encode()), web.BAD_BACKUP)
+        self.assertEqual(self.ok("/api/report"), before)
+
+    def test_every_picture_allowed_still_fits_in_a_backup(self):
+        self.assertLess(web.MAX_PICTURES * 4 / 3, web.MAX_BACKUP * 0.6)      # the rest is for files and notes
 
 
 class SavedBeforeTheUpdate(Browser):

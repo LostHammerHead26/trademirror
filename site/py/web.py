@@ -21,6 +21,7 @@ import home
 import insights
 import journal
 import monthly
+import pictures
 import playbook
 import replay
 import review
@@ -39,6 +40,7 @@ SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 NOTES_FILE = os.path.join(DATA_DIR, "notes.json")
 MAX_UPLOAD = 10 * 1024 * 1024
 MAX_BACKUP = 100 * 1024 * 1024
+MAX_PICTURES = 40 * 1024 * 1024    # in all, so a backup with every picture in it can still be restored
 IST = timezone(timedelta(hours=5, minutes=30))
 
 DEFAULT_SETTINGS = {
@@ -54,7 +56,7 @@ DEFAULT_SETTINGS = {
 }
 
 FRIENDLY = (journal.TradebookError, risk.StopError, commitments.CommitmentError, simulator.ScenarioError,
-            playbook.CheckError, review.ReviewError)
+            playbook.CheckError, review.ReviewError, pictures.PictureError)
 
 
 # ---------------------------------------------------------------- storage
@@ -163,6 +165,11 @@ def review_file(own):
     return os.path.join(DATA_DIR, "reviews.json" if own else "sample_reviews.json")
 
 
+def picture_folder(own):
+    """Chart pictures added to the sample are kept apart from the visitor's own, and aren't backed up."""
+    return os.path.join(DATA_DIR, "pictures" if own else "sample_pictures")
+
+
 def finish_review(incoming):
     review.finish(build_report(), incoming.get("date"), review_file(use_own()))
 
@@ -184,6 +191,7 @@ def build_report():
     report["files"] = files
     insights.attach_notes(trades, load_notes())
     risk.attach(trades, risk.load(), s["default_stop_history"])
+    pictures.attach(trades, picture_folder(own))
     report["tagging"] = tagging.queue(trades)
     report["risk"] = risk.summary(trades, s["include_late_stops"])
     report["by_setup"] = risk.by_setup(trades, s["include_late_stops"])
@@ -293,6 +301,7 @@ BACKUP_FORMAT = "trademirror-backup"
 JSON_FILES = {"settings.json": dict, "uploads.json": list, "notes.json": dict, "trade_tags.json": dict,
               "commitments.json": (dict, list), "scenarios.json": (dict, list), "reviews.json": dict}
 UPLOAD_NAME = re.compile(r"(tradebook|ledger)-[0-9]{8}-[0-9]{6}-[0-9a-f]{6}\.(csv|xlsx)")
+PICTURE_NAME = re.compile(r"pictures/[0-9a-f]{32}\.jpg")
 BAD_BACKUP = "That isn't a TradeMirror backup, or it's damaged. Nothing was changed."
 
 
@@ -305,6 +314,11 @@ def make_backup():
                 files[name] = base64.b64encode(f.read()).decode()
     for item in uploads._read_index():
         files["uploads/" + item["file"]] = base64.b64encode(uploads._read_file(item)).decode()
+    folder = picture_folder(True)
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if PICTURE_NAME.fullmatch("pictures/" + name):
+            with open(os.path.join(folder, name), "rb") as f:
+                files["pictures/" + name] = base64.b64encode(f.read()).decode()
     return {"format": BACKUP_FORMAT, "version": 1, "made": datetime.now().isoformat(timespec="seconds"), "files": files}
 
 
@@ -320,6 +334,9 @@ def _checked_backup(raw):
         for name, data in files.items():
             if name in JSON_FILES:
                 if not isinstance(json.loads(data), JSON_FILES[name]):
+                    raise ValueError(name)
+            elif PICTURE_NAME.fullmatch(name):
+                if not pictures.is_picture(data):
                     raise ValueError(name)
             elif not (name.startswith("uploads/") and UPLOAD_NAME.fullmatch(name[8:])):
                 raise ValueError(name)
@@ -417,6 +434,14 @@ def _set_stop(incoming):
     risk.set_stop(key, trade, incoming.get("stop"))
 
 
+def _add_picture(incoming):
+    pictures.add(build_report()["trades"], incoming.get("key"), incoming.get("image"), picture_folder(use_own()), MAX_PICTURES)
+
+
+def _remove_picture(incoming):
+    pictures.remove(build_report()["trades"], incoming.get("key"), picture_folder(use_own()))
+
+
 def _save_scenario(incoming):
     if not use_own():
         raise journal.TradebookError("Scenarios are tracked on your own trades. Add your tradebook to save one.")
@@ -428,6 +453,8 @@ CHANGES = {
     "/api/settings": update_settings,
     "/api/files/remove": lambda i: uploads.remove(str(i.get("id") or "")),
     "/api/note": lambda i: save_note(i.get("key"), i.get("mood"), i.get("text")),
+    "/api/picture/add": _add_picture,
+    "/api/picture/remove": _remove_picture,
     "/api/tags/quick": lambda i: tag_trades(i.get("items"), build_report()["trades"], load_settings()["setups"]),
     "/api/tags/setup": _set_setup,
     "/api/tags/stop": _set_stop,
@@ -453,6 +480,8 @@ def _route(path, body, name):
         return add_file("ledger", body, name)
     if path == "/api/file-kind":
         return file_kind(body)
+    if path == "/api/picture":
+        return pictures.read(_json(body).get("chart"), picture_folder(use_own()))
     if path == "/api/check":
         return _check(_json(body))
     if path == "/api/simulate":

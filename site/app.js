@@ -30,7 +30,7 @@ const picked = new Set();   // note keys of trades selected for bulk tagging
 let filter = blank(), sort = { key: "entry", dir: -1 };
 
 /* Requests go to a background worker in this browser (worker.js), never to a server. */
-const engine = new Worker("worker.js?v=7", { type: "module" }), waiting = new Map();
+const engine = new Worker("worker.js?v=8", { type: "module" }), waiting = new Map();
 let engineFailed = false, nextId = 1;
 const START_ERROR = "The app couldn't start. Check your internet connection and reload the page. It needs an up-to-date Chrome, Edge, Firefox or Safari.";
 function failEngine() {
@@ -596,7 +596,7 @@ function renderTrades() {
     `<thead><tr><th class="c-pick"><input type="checkbox" class="pick" id="pickAll" aria-label="Select all trades shown" ${list.length && list.every(t => picked.has(t.note_key)) ? "checked" : ""}></th>${th("entry", "Date")}${th("name", "Instrument")}${th("qty", "Qty", "num")}<th class="num">In and out</th>${th("held", "Held")}${th("pnl", "Net P&amp;L", "num")}<th>Mood and habits</th></tr></thead><tbody>` +
     list.map(t => `<tr class="click" data-trade="${t.id}"><td class="c-pick"><input type="checkbox" class="pick" data-pick="${esc(t.note_key)}" aria-label="Select ${esc(t.name)}" ${picked.has(t.note_key) ? "checked" : ""}></td><td class="c-date">${fmtDate(t.entry)}${t.time_known ? ` <span class="s">${fmtTime(t.entry)}</span>` : ""}</td>
       <td class="c-name"><button class="linkbtn">${esc(t.name)}</button>${t.note ? `<svg class="noteicon" role="img" aria-label="Has a note"><title>${esc(t.note.slice(0, 120))}</title><use href="#i-note"/></svg>` : ""}</td><td class="num c-qty">${t.qty}</td><td class="num c-px">${price(t.avg_entry)} → ${price(t.avg_exit)}</td>
-      <td class="c-held">${held(t)}</td><td class="num c-pnl ${cls(t.pnl)}"><b>${inr(t.pnl)}</b>${t.plan && (report.settings.include_late_stops || !t.plan.late) ? `<br><span class="s">${fmtR(t.plan.r)}</span>` : ""}</td><td class="c-flags"><span class="badges">${t.setup ? `<span class="badge">${esc(t.setup)}</span>` : ""}${moodTag(t)}${flags(t)}</span></td></tr>`).join("") + `</tbody>`;
+      <td class="c-held">${held(t)}</td><td class="num c-pnl ${cls(t.pnl)}"><b>${inr(t.pnl)}</b>${t.plan && (report.settings.include_late_stops || !t.plan.late) ? `<br><span class="s">${fmtR(t.plan.r)}</span>` : ""}</td><td class="c-flags"><span class="badges">${t.setup ? `<span class="badge">${esc(t.setup)}</span>` : ""}${moodTag(t)}${t.chart ? `<span class="badge">Chart</span>` : ""}${flags(t)}</span></td></tr>`).join("") + `</tbody>`;
 }
 function renderTradeTables(r) {
   const none = t => `<tbody><tr><td class="empty">${t}</td></tr></tbody>`;
@@ -610,7 +610,7 @@ const dayFlags = d => d.clean && !d.hit_loss_limit ? "Kept" : (d.broke_max_trade
 
 /* ---------- Side panel: one day, or one trade ---------- */
 const closeBtn = `<button class="btn ghost icon-only" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>`;
-const tradeList = list => `<div class="list">${list.map(t => `<button data-trade="${t.id}"><span><span class="n">${esc(t.name)}</span><span class="note">${t.time_known ? fmtTime(t.entry) + ", " : ""}${held(t)}</span>${t.flags.length || t.mood ? `<span class="badges" style="margin-top:4px">${moodTag(t)}${flags(t)}</span>` : ""}</span><span class="amt ${cls(t.pnl)}">${inr(t.pnl)}</span></button>`).join("")}</div>`;
+const tradeList = list => `<div class="list">${list.map(t => `<button data-trade="${t.id}"><span><span class="n">${esc(t.name)}</span><span class="note">${t.time_known ? fmtTime(t.entry) + ", " : ""}${held(t)}</span>${t.flags.length || t.mood || t.chart ? `<span class="badges" style="margin-top:4px">${moodTag(t)}${t.chart ? `<span class="badge">Chart</span>` : ""}${flags(t)}</span>` : ""}</span><span class="amt ${cls(t.pnl)}">${inr(t.pnl)}</span></button>`).join("")}</div>`;
 // "Brokerage ₹1,863 · STT ₹1,056 · ..." with the small items grouped, so the line stays short.
 function chargeLine(detail) {
   const L = (report && report.charge_labels) || {}, items = Object.entries(detail || {});
@@ -666,6 +666,7 @@ function openTrade(id) {
   const others = onDay(t.in_date).filter(x => x.id !== id), when = s => fmtDate(s) + (t.time_known ? ", " + fmtTime(s) : "");
   openPanel(`<div class="dlg-head"><div><h2>${esc(t.name)}</h2><p class="note">${t.direction === "LONG" ? "Bought, then sold" : "Sold, then bought back"}, ${t.qty} qty</p></div>${closeBtn}</div>
     <div class="amount-l ${cls(t.pnl)}">${inr(t.pnl)}</div>${t.flags.length ? `<div class="badges" style="margin-top:8px">${flags(t)}</div>` : ""}
+    ${chartBox(t)}
     <form class="notebox" id="noteForm" data-key="${esc(t.note_key)}" data-id="${t.id}">
       <h3>How were you feeling?</h3>
       <div class="moods" role="group" aria-label="Mood">${Object.entries(report.moods || {}).map(([k, v]) => `<button type="button" data-mood="${k}" aria-pressed="${t.mood === k}">${esc(v)}</button>`).join("")}</div>
@@ -678,6 +679,7 @@ function openTrade(id) {
     ${oddTime(t).map(o => `<div class="msg" style="background:var(--flag-soft);color:var(--flag-ink)">Your broker's file records the ${o.when} at <b>${fmtTime(o.time)}</b>, after the 15:30 close. The app shows it exactly as the file has it. Check it against your contract note for ${fmtDate(o.time)}.</div>`).join("")}
     <h3>When you took it</h3>${facts([["Trade of the day", `Number ${t.nth}`]].concat(t.time_known ? [["Day's booked P&L before it", inr(t.day_pnl_before), cls(t.day_pnl_before)]] : [], t.revenge_gap_min !== null && t.revenge_gap_min !== undefined ? [["Time since your last loss", `${Math.round(t.revenge_gap_min)} min`]] : []))}
     ${others.length ? `<h3>Other trades that day</h3>${tradeList(others)}` : `<p class="note">Your only trade that day.</p>`}`);
+  fillChart();
 }
 
 /* ---------- Settings ---------- */
@@ -807,6 +809,7 @@ function drawTagging() {
     <p class="tq-name">${esc(c.name)}</p>
     <p class="tq-facts">${c.direction === "LONG" ? "Bought" : "Sold"} ${c.qty} at ${price(c.avg_entry)}, ${fmtDate(c.entry)}${c.time_known ? " " + fmtTime(c.entry) : ""}</p>
     <div class="badges">${badges}</div>
+    <p class="mt-1">${chartLink(c.ids[0])}</p>
     <p class="tq-q" id="tqQ1">What was the setup?</p>
     <div class="tq-opts" role="group" aria-labelledby="tqQ1">${names.map((x, i) => `<button type="button" data-tq-setup="${esc(x)}" aria-pressed="${setup === x}" ${dis}>${setup ? "" : hint(i)}${esc(x)}</button>`).join("")}</div>
     <p class="tq-q" id="tqQ2">How were you feeling?</p>
@@ -887,7 +890,7 @@ function rvTag() {
   list.forEach(c => { if (c.setup && !names.includes(c.setup)) names.push(c.setup); });
   const setups = names.map(x => [x, x]), moods = [...Object.entries(report.moods), ["none", "Don't remember"]], one = list.length === 1;
   const now = one ? rvPicked(list[0]) : rv.all;
-  const facts = c => `<b>${esc(c.name)}</b><span class="note">${c.direction === "LONG" ? "Bought" : "Sold"} ${c.qty} at ${price(c.avg_entry)}${c.time_known ? ", " + fmtTime(c.entry) : ""}${c.expiry_day ? ", expired that day" : ""}${c.parts > 1 ? `, closed in ${c.parts} parts` : ""}</span>`;
+  const facts = c => `<b>${esc(c.name)}</b><span class="note">${c.direction === "LONG" ? "Bought" : "Sold"} ${c.qty} at ${price(c.avg_entry)}${c.time_known ? ", " + fmtTime(c.entry) : ""}${c.expiry_day ? ", expired that day" : ""}${c.parts > 1 ? `, closed in ${c.parts} parts` : ""}</span>${chartLink(c.ids[0])}`;
   const pick = (c, k, opts, empty) => `<select class="field" data-rv-one="${k}" data-id="${c.ids[0]}" aria-label="${empty} for ${esc(c.name)}${c.time_known ? " at " + fmtTime(c.entry) : ""}"><option value="">${empty}</option>${opts.map(([v, l]) => `<option value="${esc(v)}" ${rvPicked(c)[k] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
   return `<p class="sub">${one ? "One trade to tag." : `${list.length} trades to tag. Pick what fits most of them, then change any that were different in the list below.`} The day's result comes next, so it can't sway your answers.</p>
     ${one ? `<div class="rv-solo" style="margin-top:14px">${facts(list[0])}</div>` : ""}
@@ -987,6 +990,7 @@ function rpCard(e) {
     <h3>${esc(e.name)}</h3><p>${rpWhat(e)}${e.opened ? `. You opened it on ${fmtDate(e.opened)}` : ""}.</p>
     ${e.kind === "close" ? `<p><b class="${cls(e.net)}">${inr(e.net)}</b> after charges.</p>` : ""}
     ${e.broke.map(t => `<p><b>Broke a rule.</b> ${esc(t)}</p>`).join("")}${e.notes.map(t => `<p>${esc(t)}</p>`).join("")}
+    ${e.kind === "open" && tradeById(e.trade_ids[0]).chart ? `<p>${chartLink(e.trade_ids[0])}</p>` : ""}
     ${odd ? `<p class="note">Your broker's file has this time, after the 15:30 close.</p>` : ""}</div>`;
 }
 function drawReplay() {
@@ -1027,6 +1031,95 @@ $("replayDlg").addEventListener("keydown", e => {
   e.preventDefault(); rpStop(); rpGo(rp.i + (e.key === "ArrowRight" ? 1 : -1), e.key === "ArrowRight" ? "rpNext" : "rpBack");
 });
 $("replayDlg").addEventListener("close", rpStop);
+
+/* ---------- Chart pictures ----------
+   One picture per entry, added by you. The page shrinks it and redraws it as a plain JPEG before saving,
+   which also drops hidden details such as where a photo was taken. Pictures are fetched only when shown. */
+const chartCache = new Map();   // pictures already fetched, by the trade's chart value (it changes when replaced)
+let chartFor = null;            // the trade the file window was opened for
+const tradeById = id => report.trades.find(t => t.id === id);
+const chartLink = id => { const t = tradeById(id); return `<button type="button" class="linkbtn chart-link" data-chart-${t.chart ? "open" : "pick"}="${id}">${t.chart ? "See your chart" : "Add your chart"}</button>`; };
+function chartBox(t) {
+  if (!t.chart) return `<div id="chartBox" data-id="${t.id}"><button type="button" class="drop slim" data-chart-pick="${t.id}"><b>Add a picture of the chart</b><span class="note">What you were looking at when you took it. Choose a screenshot<span class="can-paste">, or paste or drop it here</span>.</span></button></div>`;
+  return `<div class="notebox chartbox" id="chartBox" data-id="${t.id}"><h3>Your chart</h3>
+    <button type="button" class="chart-thumb" data-chart-open="${t.id}" aria-label="See your chart larger"><img alt="" hidden></button>
+    <div class="chart-acts"><button type="button" class="linkbtn" data-chart-pick="${t.id}">Replace</button><button type="button" class="linkbtn" data-chart-remove="${t.id}">Remove</button><span class="note">Saved in this browser only.</span></div></div>`;
+}
+async function chartImage(ref) {
+  if (!chartCache.has(ref)) {
+    const r = await post("/api/picture", { chart: ref }); if (!r) return null;
+    if (chartCache.size >= 8) chartCache.delete(chartCache.keys().next().value);
+    chartCache.set(ref, r.image);
+  }
+  return chartCache.get(ref);
+}
+async function fillChart() {
+  const box = $("chartBox"), img = box && box.querySelector("img"), t = img && tradeById(+box.dataset.id); if (!t || !t.chart) return;
+  const src = await chartImage(t.chart); if (src) { img.src = src; img.hidden = false; }
+}
+async function shrinkChart(file) {
+  const pic = await createImageBitmap(file); let blob;
+  for (const [pixels, quality] of [[2.6e6, .88], [2.6e6, .72], [1.4e6, .6]]) {   // smaller only if it's still a big file
+    const k = Math.min(1, Math.sqrt(pixels / (pic.width * pic.height))), c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(pic.width * k)); c.height = Math.max(1, Math.round(pic.height * k));
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = "high"; g.drawImage(pic, 0, 0, c.width, c.height);
+    blob = await new Promise(done => c.toBlob(done, "image/jpeg", quality));
+    if (blob && blob.size <= 700 * 1024) break;
+  }
+  return new Promise((done, fail) => { const f = new FileReader(); f.onload = () => done(f.result.split(",")[1]); f.onerror = fail; f.readAsDataURL(blob); });
+}
+function redrawChart(id) {
+  let within = null;
+  if ($("panel").open && $("chartBox") && +$("chartBox").dataset.id === id) { $("chartBox").outerHTML = chartBox(tradeById(id)); fillChart(); within = $("panel"); }   // only this box, so a half-written note stays
+  else if ($("tagDlg").open) { drawTagging(); within = $("tagDlg"); }
+  else if ($("reviewDlg").open) { drawReview(); within = $("reviewDlg"); }
+  const b = within && within.querySelector(`[data-chart-open="${id}"],[data-chart-pick="${id}"]`); if (b) b.focus({ preventScroll: true });
+}
+async function addChart(id, file, ask) {
+  const t = tradeById(id); if (!t || !file || addChart.busy) return;
+  if (ask && t.chart && !confirm("Replace the picture you saved for this trade?")) return;
+  addChart.busy = true;
+  try {
+    let image; try { image = await shrinkChart(file); } catch (e) { alert("That picture couldn't be read. Try a PNG or JPEG screenshot."); return; }
+    const r = await post("/api/picture/add", { key: t.note_key, image }); if (!r) return;
+    render(r); redrawChart(id); toast("Chart saved.");
+  } finally { addChart.busy = false; }
+}
+async function removeChart(id) {
+  if (!confirm("Remove this picture from the trade? This can't be undone.")) return;
+  const r = await post("/api/picture/remove", { key: tradeById(id).note_key }); if (!r) return;
+  render(r); redrawChart(id); toast("Chart removed.");
+}
+async function openChart(id) {
+  const t = tradeById(id); if (!t || !t.chart) return;
+  if ($("replayDlg").open && rp.timer) { rpStop(); drawReplay(); }
+  const src = await chartImage(t.chart); if (!src) return;
+  $("chartDlg").innerHTML = `<div class="dlg-head"><div><h2 id="chTitle">Your chart</h2><p class="note">${esc(t.name)}, ${t.direction === "LONG" ? "bought" : "sold"} ${fmtDate(t.entry)}${t.time_known ? ", " + fmtTime(t.entry) : ""}</p></div>${closeBtn}</div>
+    <button type="button" class="chart-full" aria-pressed="false" aria-label="Show at full size"><img alt="The chart picture you added to this trade"></button>`;
+  $("chartDlg").querySelector("img").src = src;
+  $("chartDlg").showModal();
+}
+$("chartDlg").addEventListener("click", e => { const b = e.target.closest(".chart-full"); if (!b) return;
+  const r = b.querySelector("img").getBoundingClientRect(), x = e.detail ? (e.clientX - r.left) / r.width : 0, y = e.detail ? (e.clientY - r.top) / r.height : 0;
+  const big = b.classList.toggle("big"); b.setAttribute("aria-pressed", big);
+  if (big) { b.scrollLeft = x * b.scrollWidth - b.clientWidth / 2; b.scrollTop = y * b.scrollHeight - b.clientHeight / 2; }   // keep the spot you clicked in view
+});
+$("chartInput").onchange = async e => { const f = e.target.files[0]; e.target.value = ""; await addChart(chartFor, f); };
+const chartTarget = () => {   // whose picture a paste or drop belongs to
+  if ($("chartDlg").open) return null;
+  if ($("panel").open) return $("chartBox") ? +$("chartBox").dataset.id : null;
+  const c = $("tagDlg").open && tq && report.tagging[tq.mode][0]; return c ? c.ids[0] : null;
+};
+document.addEventListener("paste", e => {
+  const id = chartTarget(), f = e.clipboardData && [...e.clipboardData.files].find(x => x.type.startsWith("image/"));
+  if (id === null || !f || e.clipboardData.types.includes("text/plain")) return;   // copied text goes in the note as usual
+  e.preventDefault(); addChart(id, f, true);
+});
+for (const id of ["panel", "tagDlg"]) ["dragover", "dragleave", "drop"].forEach(n => $(id).addEventListener(n, e => {
+  if (!e.dataTransfer || !e.dataTransfer.types.includes("Files")) return;
+  e.preventDefault(); const z = $(id).querySelector(".drop"); if (z) z.classList.toggle("over", n === "dragover");
+  if (n === "drop" && chartTarget() !== null) addChart(chartTarget(), e.dataTransfer.files[0], true);
+}));
 
 /* ---------- Monthly report card ----------
    One month on one page. "Save as PDF" puts the same card in #printArea and opens the browser's own
@@ -1192,7 +1285,7 @@ $("restoreInput").onchange = async e => {
   const r = await api("/api/restore", await f.arrayBuffer()); if (r) { filter = blank(); render(r); toast("Backup restored."); }
 };
 $("eraseBtn").onclick = async () => {
-  if (!confirm("Erase everything?\n\nYour trades, ledgers, notes and settings are deleted from this browser. This can't be undone unless you have a backup.")) return;
+  if (!confirm("Erase everything?\n\nYour trades, ledgers, notes, chart pictures and settings are deleted from this browser. This can't be undone unless you have a backup.")) return;
   const r = await post("/api/erase"); if (r) { filter = blank(); render(r); toast("Everything was erased."); }
 };
 $("importBtn").onclick = () => { $("impMsg").hidden = $("impBad").hidden = $("impReview").hidden = true; $("importDlg").showModal(); };
@@ -1221,6 +1314,13 @@ document.addEventListener("click", async e => {
   }
   if (e.target.closest('[data-step="add"]')) { $("importBtn").click(); return; }
   if (e.target.closest("[data-pick-files]")) { $("fileInput").click(); return; }
+  const cOpen = e.target.closest("[data-chart-open],[data-chart-pick],[data-chart-remove]");
+  if (cOpen) {
+    const d = cOpen.dataset;
+    if (d.chartOpen) openChart(+d.chartOpen); else if (d.chartRemove) removeChart(+d.chartRemove);
+    else { chartFor = +d.chartPick; $("chartInput").click(); }
+    return;
+  }
   const pOpen = e.target.closest("[data-replay]");
   if (pOpen) { openReplay(pOpen.dataset.replay); return; }
   const mOpen = e.target.closest("[data-report-card]");

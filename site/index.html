@@ -373,6 +373,22 @@
   .rp-foot { justify-content: flex-start; }
   .rp-foot .note { margin-left: auto; }
 
+  /* ---------- Chart pictures ---------- */
+  .drop.slim { padding: 14px 16px; margin: 16px 0 14px; }
+  .chartbox { margin: 16px 0 14px; }
+  .chart-thumb { display: block; width: 100%; height: 200px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--surface); overflow: hidden; cursor: zoom-in; }
+  .chart-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .chart-thumb:hover { border-color: var(--accent); }
+  .chart-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 10px; }
+  .chartbox h3 { margin-bottom: 10px; }
+  .chart-acts .linkbtn, .chart-link { min-height: 32px; }
+  .rv-row .chart-link, .rv-solo .chart-link { display: block; }
+  @media (hover: none) { .can-paste { display: none; } }   /* a phone has nothing to drop */
+  #chartDlg { width: min(1240px, calc(100vw - 24px)); max-height: 94dvh; border-radius: 18px; padding: 18px; overflow-y: auto; }
+  .chart-full { display: block; width: 100%; margin-top: 12px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--soft); overflow: auto; max-height: calc(94dvh - 130px); cursor: zoom-in; }
+  .chart-full img { display: block; margin: 0 auto; max-width: 100%; max-height: calc(94dvh - 134px); }
+  .chart-full.big { cursor: zoom-out; }
+  .chart-full.big img { max-width: none; max-height: none; margin: 0; }
   /* ---------- Monthly report card ---------- */
   #cardDlg { width: min(640px, calc(100vw - 24px)); max-height: 92dvh; border-radius: 18px; padding: 22px; overflow-y: auto; }
   #cardDlg h2:focus { outline: none; }
@@ -931,7 +947,7 @@
         <p class="sub">Your trades, notes and settings are saved only in this browser, on this device. They are never sent to us or anyone else, so nobody can recover them for you.</p>
         <p class="sub">Clearing your browsing data erases them, and some browsers (such as Safari) can erase a site's data after about a week without a visit. Download a backup regularly.</p>
         <div class="btns" style="margin-top:16px"><button class="btn" id="backupBtn">Download a backup</button><button class="btn ghost" id="restoreBtn">Restore a backup</button><button class="btn ghost" id="eraseBtn">Erase everything</button></div>
-        <p class="note" style="margin-top:10px">A backup contains your trades and notes in readable form, so keep it somewhere private.</p>
+        <p class="note" style="margin-top:10px">A backup contains your trades, notes and chart pictures in readable form, so keep it somewhere private.</p>
         <input type="file" id="restoreInput" accept=".json,application/json" hidden>
       </section>
       <section class="card">
@@ -949,6 +965,8 @@
 <dialog id="tagDlg" aria-labelledby="tagTitle"></dialog>
 <dialog id="reviewDlg" aria-labelledby="rvTitle"></dialog>
 <dialog id="replayDlg" aria-labelledby="rpTitle"></dialog>
+<dialog id="chartDlg" aria-labelledby="chTitle"></dialog>
+<input type="file" id="chartInput" accept="image/*" hidden>
 <dialog id="cardDlg" aria-labelledby="mcTitle"></dialog>
 <dialog id="importDlg" aria-labelledby="impTitle">
   <div class="dlg-head"><h2 id="impTitle">Your files</h2><button class="btn ghost icon-only" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
@@ -967,6 +985,6 @@
 <div id="tip"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>

@@ -9,6 +9,7 @@ after charges, the habits that cost you money, and how well you keep to your own
 - **After-market review:** add the day's files together, tag the day, then see which rules held and one thing to work on.
 - **Monthly report card:** one page per month, compared with the month before, that you can save as a PDF.
 - **Trade replay:** step through a day in the order it happened, seeing only what you knew at each moment.
+- **Chart pictures:** attach a screenshot of the chart to a trade, and see it again while tagging or replaying the day.
 - **One-minute tagging:** two taps per trade. The result stays hidden until you've answered, so it can't sway you.
 - **Playbook:** where you've clearly done better or worse than on your other trades.
 - **Check a trade:** your own record for a kind of trade before you take one, or "too few to judge".
@@ -17,7 +18,7 @@ It describes your past trades only. It is not investment advice, and it can't pl
 
 ## Your data stays with you
 
-- There is no account and no server. Files, notes and settings are saved in your own browser, on your own device.
+- There is no account and no server. Files, notes, chart pictures and settings are saved in your own browser, on your own device.
 - The page's security policy blocks it from contacting any server.
 - The Python engine ([Pyodide](https://pyodide.org)) is downloaded from the public jsDelivr network when the app starts.
   Your data is not part of that request.
