@@ -75,7 +75,7 @@
 <p><a class="btn" href="index.html">Open TradeMirror</a></p>
 <h2>The problem</h2>
 <p>I trade index options. My broker tells me how much I made or lost, but not which of my habits got me there.</p>
-<p>A total can hide a lot. In the app's made-up sample account, the trader is up ₹6,729 after nearly five months. The same trader lost ₹19,187 on 28 trades taken soon after a loss. The total looks fine, and the habit doesn't.</p>
+<p>A total can hide a lot. In the app's made-up sample account, the trader is up ₹3,795 after nearly five months. The same trader lost ₹19,187 on 28 trades taken soon after a loss. The total looks fine, and the habit doesn't.</p>
 <p>I wanted a journal that points out habits like that one. So far I'm its only user, so this is a story about one trader's product, not a proven one.</p>
 <h2>What it does</h2>
 <p>You upload the trade file from your broker. The journal works out your profit after charges, finds the habits that cost you money and gives you one thing to do next. After the market closes, it walks you through reviewing the day. You can replay any day in order, and each month gets a one-page report card. Before a trade, you can look up your own record for that kind of trade.</p>
@@ -121,6 +121,12 @@
 <p>A screenshot can also hold more than a chart. The browser shrinks and redraws each picture before saving it, which drops hidden details such as where a photo was taken. Like the trades, the pictures stay on the device.</p>
 <p>The cost is one more thing to do by hand. The app can't fetch the chart for you, because the page is blocked from contacting any server.</p>
 <figure><img class="shot" src="img/chart.webp" alt="The trade opened at 10:09 on 7 May, with a picture of a candlestick chart above the mood buttons. The trade made ₹4,766 and the mood picked is Frustrated." loading="lazy"><figcaption>The 10:09 trade from Decision 7, with a picture added. The chart is made up, like the rest of the sample.</figcaption></figure>
+<h2>Decision 9: Count a strategy as one trade</h2>
+<p>Some option trades use several contracts at once. A strangle, for example, buys a call and a put together, and often one side gains while the other loses. A broker's trade file lists them as separate trades, and so did the journal. In the sample account, the strangles won 41% of the time counted contract by contract. <strong>Counted as whole trades, they won 27%.</strong></p>
+<p>So contracts that were opened within five minutes of each other, held together and form a known strategy now have one result. They also count once towards the daily trade limit.</p>
+<p>Each trade also shows how earlier trades like it had gone, using only what was known before it was opened. On 27 April, the sample trader's strangle made ₹420. The note next to it says the 10 before it lost ₹5,737 in total.</p>
+<p>The cost is that the app is inferring what the trader meant. Two separate ideas could look like a strangle, so any match can be switched to "Count separately". Win rates on the other screens still count each contract, and the app says so.</p>
+<figure><img class="shot" src="img/strategy.webp" alt="A long strangle from 27 April. The call lost ₹1,074 and the put made ₹1,494, so the trade made ₹420. A note says 10 earlier long strangles won 20% and lost ₹5,737 after charges." loading="lazy"><figcaption>One trade, two contracts. This one made money, but the 10 before it lost money overall.</figcaption></figure>
 <h2>Building it with AI</h2>
 <p>I'm a product manager and I don't write code. I wrote the briefs, set the limits and tried out each step, and Claude wrote the code. It also proposed ideas, including hiding the result in Decision 1, and I chose which ones to build. We worked in small steps, and each one waited for my approval. The first version took just over two weeks.</p>
 <p>Writing the limits before the features helped most: read-only, no trade advice, never invent data. They had settled Decision 3 before I asked the question.</p>
@@ -129,7 +135,7 @@
 <div class="wide"><table><thead><tr><th>Question</th><th>How I'd measure it</th><th>Result</th></tr></thead><tbody><tr><td>Will I keep tagging?</td><td>Share of new trades tagged within a day of uploading</td><td>TBD</td></tr><tr><td>Do I look before I trade?</td><td>Pre-trade checks opened on each trading day</td><td>TBD</td></tr><tr><td>Do habits change?</td><td>Share of trades taken soon after a loss, eight weeks before and after</td><td>TBD</td></tr><tr><td>Does the review carry over?</td><td>Share of days when the rule broken the day before was kept</td><td>TBD</td></tr><tr><td>Do I go back to past days?</td><td>Days replayed each month</td><td>TBD</td></tr><tr><td>Does it help anyone else?</td><td>Five other traders using it for a month</td><td>TBD</td></tr></tbody></table></div>
 <p>I'd start with the first two. If I don't use it, it can't change anything.</p>
 <h2>About the sample account</h2>
-<p>TradeMirror opens with 209 invented trades. A program generated them, and I chose a set that gives every screen something to show. The results say nothing about how options trading turns out, and nothing here is investment advice.</p>
+<p>TradeMirror opens with 241 invented trades. A program generated them, and I chose a set that gives every screen something to show. The results say nothing about how options trading turns out, and nothing here is investment advice.</p>
 <p>You can add your own trade file instead. Everything runs in your browser, and your trades are never sent to a server.</p>
 <p><a class="btn" href="index.html">Open TradeMirror</a></p>
 </main>

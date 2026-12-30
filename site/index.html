@@ -125,6 +125,7 @@
   @media (hover: hover) { .two .card:hover, .facts-grid .card:hover, .ms:hover { transform: translateY(-3px); box-shadow: var(--lift), var(--hi); } }
   .badge { display: inline-flex; align-items: center; font-size: 12px; line-height: 1.4; font-weight: 580; padding: 2px 8px; border-radius: 6px; background: var(--soft); color: var(--muted); white-space: nowrap; }
   .badge.good { background: var(--pos-soft); color: var(--pos); }
+  .badge.bad { background: var(--neg-soft); color: var(--neg); }
   .badge.strong { background: var(--accent-soft); color: var(--accent); }
   .badge.flag { background: var(--flag-soft); color: var(--flag-ink); }
   .badges { display: flex; gap: 5px; flex-wrap: wrap; }
@@ -284,6 +285,19 @@
   .combo .vs span { color: var(--muted); }
   .combo .vs .me span { color: var(--ink); font-weight: 560; }
 
+  .like { margin: 0; padding: 0; list-style: none; }
+  .like li { padding: 10px 0; border-top: 1px solid var(--grid); overflow-wrap: anywhere; }
+  .like li:first-child { border-top: 0; }
+  .like b { font-weight: 580; margin-right: 6px; }
+  .like .linkbtn { font-size: 13px; }
+  .like-trade { padding: 12px 0 4px; border-top: 1px solid var(--line); }
+  .like-trade > div { display: flex; justify-content: space-between; gap: 14px; }
+  .like-sub { margin-top: 18px; }
+  .st-head { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; }
+  .st-legs { margin: 10px 0 12px; padding: 0; list-style: none; }
+  .st-legs li { display: flex; justify-content: space-between; gap: 14px; padding: 8px 0; border-top: 1px solid var(--grid); }
+  .panel-st { margin-bottom: 22px; }
+  .st-legs li > :first-child { min-width: 0; overflow-wrap: anywhere; }
   /* ---------- Playbook and pre-trade check ---------- */
   .pb-item { padding: 16px 0; border-top: 1px solid var(--line); }
   .pb-item:first-of-type { margin-top: 10px; }
@@ -638,6 +652,7 @@
     .col { display: contents; }
   }
   @media (max-width: 600px) {
+    #patterns .tabs { flex-wrap: wrap; }   /* four tabs don't fit on one line */
     .card { padding: 18px 16px; }
     .data-ctl { width: 100%; }
     .data-ctl > .btn { flex: 1; }
@@ -812,7 +827,7 @@
     <!-- ===== Patterns ===== -->
     <div class="screen stack" id="patterns" hidden>
       <div class="tools"><div class="seg tabs" role="group" aria-label="Patterns view">
-        <button data-go="playbookTab">Playbook</button><button data-go="habitsTab">Habits and rules</button><button data-go="exploreTab">Explore</button>
+        <button data-go="playbookTab">Playbook</button><button data-go="habitsTab">Habits and rules</button><button data-go="exploreTab">Explore</button><button data-go="strategiesTab">Strategies</button>
       </div></div>
       <div id="playbookTab" class="sub-view stack">
       <section id="playbook">
@@ -826,6 +841,16 @@
           <p class="sub" id="tagCount"></p></div><a class="linkbtn" href="#setupSettings">Setups and default stop</a></div>
         <div class="two" id="setupCards"></div>
       </section>
+      </div>
+      <div id="strategiesTab" class="sub-view stack" hidden>
+        <section>
+          <div class="sec-head"><div><h2>Option strategies</h2>
+            <p class="sub">Matching contracts on the same index or stock that you opened within 5 minutes of each other and held together, such as a strangle or a spread. Each is one trade with one result, and counts once towards your trade limit.</p></div></div>
+          <div class="two" id="stTypes"></div>
+          <p class="note mt-1" id="stNote"></p>
+        </section>
+        <section class="wide-gap" id="stListSec"><div class="sec-head"><h2>Every strategy</h2></div><div class="two" id="stList"></div></section>
+        <section class="wide-gap" id="stApartSec" hidden><div class="sec-head"><div><h2>Counted separately</h2><p class="sub">You said these weren't one strategy, so each contract is its own trade.</p></div></div><div class="two" id="stApart"></div></section>
       </div>
       <div id="habitsTab" class="sub-view stack" hidden>
       <section>
@@ -985,6 +1010,6 @@
 <div id="tip"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script src="app.js?v=8"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>

@@ -101,7 +101,7 @@ def _month(month, days, trades, reviews, habit, patterns, today):
         "trades": n, "taken": len(taken), "wins": sum(1 for t in closed if t["net"] > 0),
         "win_rate": round(100 * sum(1 for t in closed if t["net"] > 0) / n, 1) if n else None,
         "avg": round(pnl / n, 2) if n else None, "charges_per_trade": round(charges / n, 2) if n else None,
-        "per_day": round(len(taken) / len(trading), 1) if trading else None,
+        "per_day": round(sum(d["trades_taken"] for d in trading) / len(trading), 1) if trading else None,
         "green": sum(1 for d in active if d["pnl"] > 0), "red": sum(1 for d in active if d["pnl"] < 0),
         "days": [{"date": d["date"], "pnl": d["pnl"], "clean": d["clean"]} for d in active],
         "best": max(active, key=lambda d: d["pnl"])["date"] if active else None,

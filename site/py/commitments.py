@@ -24,6 +24,7 @@ import threading
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
+import strategies
 from journal import inr
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -157,17 +158,18 @@ def judge(c, trades, now: datetime):
         per_day = defaultdict(list)
         for t in sorted(ins, key=lambda t: (t["entry"], t["id"])):
             per_day[t["in_date"]].append(t)
-        tested = any(len(v) >= p["max"] for v in per_day.values())
-        breaking = [t for v in per_day.values() for t in v[p["max"]:]]
+        for v in per_day.values():
+            order = list(dict.fromkeys(strategies.unit(t) for t in v))   # a strategy is one trade
+            tested = tested or len(order) >= p["max"]
+            breaking += [t for t in v if strategies.unit(t) in order[p["max"]:]]
     elif kind in ("cool_off", "daily_stop"):
         for t in ins:
             entered = _dt(t["entry"])
             closed = [x for x in by_day.get(t["in_date"], []) if x is not t and _dt(x["exit"]) <= entered]
             if kind == "cool_off":
-                losses = [x for x in closed if x["net"] < 0]
+                losses = strategies.losses(closed)
                 if losses:
-                    last = max(losses, key=lambda x: _dt(x["exit"]))
-                    if (entered - _dt(last["exit"])).total_seconds() / 60 < p["minutes"]:
+                    if (entered - max(_dt(x) for x in losses)).total_seconds() / 60 < p["minutes"]:
                         breaking.append(t)
             elif sum(x["net"] for x in closed) <= -p["amount"]:
                 breaking.append(t)

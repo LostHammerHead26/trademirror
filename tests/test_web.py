@@ -82,6 +82,21 @@ class SampleAccount(Browser):
         self.assertIn(f"The trade made ₹{round(win['net']):,} and the mood picked is Frustrated", text)
         self.assertEqual({x["mood"] for x in r["trades"] if x["id"] in soon["trade_ids"]}, {"frustrated"})
 
+    def test_the_case_study_quotes_the_strategies_correctly(self):
+        r = self.ok("/api/report")
+        with open(self.CASE, encoding="utf-8") as f:
+            text = f.read()
+        by, kind = {t["id"]: t for t in r["trades"]}, r["strategies"]["types"][0]
+        legs = [by[i]["net"] for i in kind["trade_ids"]]
+        self.assertIn(f"won {round(100 * sum(x > 0 for x in legs) / len(legs))}% of the time counted contract by contract", text)
+        self.assertIn(f"Counted as whole trades, they won {kind['win_rate']}%", text)
+        last = [s for s in r["strategies"]["list"] if s["name"] == "Long strangle"][-1]
+        note = r["similar"]["entries"][str(last["trade_ids"][0])][0]
+        self.assertEqual((last["in_date"], note["n"]), ("2026-04-27", 10))
+        self.assertIn(f"strangle made ₹{round(last['net']):,}. The note next to it says the 10 before it lost ₹{round(-note['net']):,} in total", text)
+        self.assertIn(f"The call lost ₹{round(-last['legs'][0]['net']):,} and the put made ₹{round(last['legs'][1]['net']):,}", text)
+        self.assertIn(f"won {note['win_rate']}% and lost ₹{round(-note['net']):,} after charges", text)
+
     def test_the_report_cards_cover_the_whole_sample(self):
         r = self.ok("/api/report")
         self.assertAlmostEqual(sum(m["pnl"] for m in r["months"]), r["summary"]["pnl"], delta=1)
@@ -95,6 +110,44 @@ class SampleAccount(Browser):
             p = r["replays"][d["date"]]
             self.assertAlmostEqual(p["events"][-1]["booked"], d["pnl"], delta=0.05)
             self.assertEqual(any(e["broke"] for e in p["events"]), not d["clean"])
+
+    def test_the_sample_strategies_have_one_clear_result_and_some_too_few(self):
+        r = self.ok("/api/report")
+        types = {t["name"]: (t["n"], t["verdict"]) for t in r["strategies"]["types"]}
+        self.assertEqual(types, {"Long strangle": (11, "loss"), "Bull call spread": (3, "early"), "Iron condor": (1, "early")})
+        by = {t["id"]: t for t in r["trades"]}
+        for s in r["strategies"]["list"]:
+            self.assertAlmostEqual(s["net"], sum(by[i]["net"] for i in s["trade_ids"]), delta=0.02)
+        day = next(d for d in r["days"] if d["date"] == "2026-04-01")   # a strangle and a condor: six contracts, two trades
+        self.assertEqual((day["contracts_taken"], day["trades_taken"], day["clean"]), (6, 2, True))
+        last = r["strategies"]["list"][-1]
+        note = next(x for x in r["similar"]["entries"][str(last["trade_ids"][0])] if x["key"] == "strategy")
+        self.assertEqual(self.ok("/api/similar", {"ref": last["trade_ids"][0], "key": note["key"]})["ids"],
+                         [i for s in r["strategies"]["list"][:-1] if s["name"] == last["name"] for i in s["trade_ids"]])
+
+    def test_counting_a_strategy_separately_never_reaches_your_own(self):
+        r = self.ok("/api/report")
+        refs = r["strategies"]["list"][0]["refs"]
+        apart = self.ok("/api/strategies", {"refs": refs, "separate": True})
+        self.assertEqual((len(apart["strategies"]["list"]), len(apart["strategies"]["separate"])), (14, 1))
+        self.assertEqual(apart["summary"], r["summary"])   # only the count moves, never the money
+        self.assertNotIn("strategies.json", self.ok("/api/backup")["files"])
+        back = self.ok("/api/strategies", {"refs": refs, "separate": False})
+        self.assertEqual(back["strategies"], r["strategies"])
+        self.assertTrue(self.refused("/api/strategies", {"refs": ["nothing"], "separate": True}))
+
+    def test_your_own_strategy_choices_are_backed_up(self):
+        rows = ["Trade Date,Symbol,Expiry,Trade Time,Side,Quantity,Price"]
+        for kind, out in (("CE", 90), ("PE", 130)):
+            rows += [f"01-12-2026,NIFTY 25000 {kind},08-12-2026,10:00:00,Buy,65,100", f"01-12-2026,NIFTY 25000 {kind},08-12-2026,11:00:00,Sell,65,{out}"]
+        r = self.ok("/api/upload", "\n".join(rows).encode(), "mine.csv")
+        self.assertEqual([s["name"] for s in r["strategies"]["list"]], ["Long straddle"])
+        self.ok("/api/strategies", {"refs": r["strategies"]["list"][0]["refs"], "separate": True})
+        saved = self.ok("/api/backup")
+        self.assertIn("strategies.json", saved["files"])
+        self.ok("/api/erase")
+        r = self.ok("/api/restore", json.dumps(saved).encode())
+        self.assertEqual((r["strategies"]["list"], len(r["strategies"]["separate"])), ([], 1))
 
     def test_it_comes_with_labels_and_a_few_left_to_try(self):
         r = self.ok("/api/report")
@@ -233,7 +286,7 @@ class Check(Browser):
 class Requests(Browser):
     def test_first_visit_shows_the_sample(self):
         r = self.ok("/api/report")
-        self.assertEqual((r["source"], r["has_upload"], len(r["trades"])), ("sample", False, 209))
+        self.assertEqual((r["source"], r["has_upload"], len(r["trades"])), ("sample", False, 241))
 
     def test_upload_then_note_tag_stop_and_settings(self):
         r = self.ok("/api/upload", SAMPLE, "mine.csv")

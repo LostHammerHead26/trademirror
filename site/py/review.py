@@ -13,6 +13,7 @@ from collections import defaultdict
 from datetime import datetime
 
 from journal import inr
+from strategies import count
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(HERE, "data")
@@ -60,8 +61,8 @@ def rule_results(day, taken, closed, rules):
     if rules["max_trades"]:
         n = rules["max_trades"]
         add("limit", "Trade limit", f"Stop after {_s(n, 'trade')}", [t for t in taken if t["over_limit"]],
-            ("kept", f"{_s(len(taken), 'trade')}, and your limit is {n}.") if taken else none_taken,
-            lambda h: f"{_s(len(taken), 'trade')}, and your limit is {n}. The {'extra trade' if len(h) == 1 else _s(len(h), 'extra trade')} netted {inr(_net(h))}.")
+            ("kept", f"{_s(count(taken), 'trade')}, and your limit is {n}.") if taken else none_taken,
+            lambda h: f"{_s(count(taken), 'trade')}, and your limit is {n}. The {'extra trade' if count(h) == 1 else _s(count(h), 'extra trade')} netted {inr(_net(h))}.")
     if rules["daily_loss"]:
         x = inr(rules["daily_loss"], False)
         add("stop", "Daily loss limit", f"Stop for the day once you're down {x}", [t for t in taken if t["after_stop"]],
@@ -115,7 +116,7 @@ def history(focus, patterns, count_today):
 
 
 def _mark(day):
-    return f"{day['trades_taken']}-{day['trades_closed']}"
+    return f"{day['contracts_taken']}-{day['trades_closed']}"
 
 
 def build(report, done=None):

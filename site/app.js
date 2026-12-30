@@ -30,7 +30,7 @@ const picked = new Set();   // note keys of trades selected for bulk tagging
 let filter = blank(), sort = { key: "entry", dir: -1 };
 
 /* Requests go to a background worker in this browser (worker.js), never to a server. */
-const engine = new Worker("worker.js?v=8", { type: "module" }), waiting = new Map();
+const engine = new Worker("worker.js?v=9", { type: "module" }), waiting = new Map();
 let engineFailed = false, nextId = 1;
 const START_ERROR = "The app couldn't start. Check your internet connection and reload the page. It needs an up-to-date Chrome, Edge, Firefox or Safari.";
 function failEngine() {
@@ -77,7 +77,7 @@ function render(r) {
   ].filter(Boolean).join(" ");
   $("footNote").textContent = "P&L is after charges. Each day's charges are shared among that day's trades by turnover. A partial exit counts as its own trade. Unsold options past expiry are counted as expiring worthless. Describes your past trades only; not investment advice.";
   renderFiles(r);
-  renderOverview(r); renderCalendar(); renderPatterns(r); renderResults(r.insights); renderSetups(r); renderPlaybook(r); renderCombos(r.combos); renderDrawdown(r.insights && r.insights.drawdown); renderCommitment(r); renderSim(r); renderTagOlder(r); renderAudit(r.audit, r.rules);
+  renderOverview(r); renderCalendar(); renderPatterns(r); renderResults(r.insights); renderSetups(r); renderPlaybook(r); renderStrategies(r); renderCombos(r.combos); renderDrawdown(r.insights && r.insights.drawdown); renderCommitment(r); renderSim(r); renderTagOlder(r); renderAudit(r.audit, r.rules);
   renderTradeFilters(); renderTrades(); renderTradeTables(r); renderSettings(r);
 }
 
@@ -586,6 +586,7 @@ function renderTrades() {
   $("oddNote").hidden = !odd.length;
   $("oddNote").innerHTML = odd.length ? `${plural(new Set(odd.map(o => o.id)).size, "trade")} in your broker's file ${new Set(odd.map(o => o.id)).size === 1 ? "has a time" : "have times"} after the 15:30 close: ${odd.map(o => `<button class="linkbtn" data-trade="${o.id}">${esc(o.name)}, ${o.when} ${fmtTime(o.time)} on ${fmtDate(o.time)}</button>`).join(", ")}. Worth checking against your contract notes.` : "";
   $("filterNote").innerHTML = `<span><b>${plural(list.length, "trade")}</b>${f.ids ? ` from “${esc(f.idsTitle)}”` : ""}</span>` + (list.length ? `<span>Net <b class="${cls(net)}">${inr(net)}</b></span><span>Won <b>${Math.round(100 * wins / list.length)}%</b></span>` : "");
+  if (f.ids && list.some(t => t.strategy)) $("filterNote").insertAdjacentHTML("beforeend", `<span>Strategies are listed by contract here, so this win rate is per contract</span>`);
   $("clearFilter").hidden = !(f.ids || f.text || f.result || f.flag || f.month || f.mood || f.setup);
   const rk = report.risk || {};
   $("filterNote").insertAdjacentHTML("beforeend", `<span>${rk.with_setup || 0} of ${rk.trades || 0} ${(rk.with_setup || 0) === 1 ? "has" : "have"} a setup · ${rk.with_stop || 0} ${(rk.with_stop || 0) === 1 ? "has" : "have"} a stop</span>`);
@@ -596,7 +597,7 @@ function renderTrades() {
     `<thead><tr><th class="c-pick"><input type="checkbox" class="pick" id="pickAll" aria-label="Select all trades shown" ${list.length && list.every(t => picked.has(t.note_key)) ? "checked" : ""}></th>${th("entry", "Date")}${th("name", "Instrument")}${th("qty", "Qty", "num")}<th class="num">In and out</th>${th("held", "Held")}${th("pnl", "Net P&amp;L", "num")}<th>Mood and habits</th></tr></thead><tbody>` +
     list.map(t => `<tr class="click" data-trade="${t.id}"><td class="c-pick"><input type="checkbox" class="pick" data-pick="${esc(t.note_key)}" aria-label="Select ${esc(t.name)}" ${picked.has(t.note_key) ? "checked" : ""}></td><td class="c-date">${fmtDate(t.entry)}${t.time_known ? ` <span class="s">${fmtTime(t.entry)}</span>` : ""}</td>
       <td class="c-name"><button class="linkbtn">${esc(t.name)}</button>${t.note ? `<svg class="noteicon" role="img" aria-label="Has a note"><title>${esc(t.note.slice(0, 120))}</title><use href="#i-note"/></svg>` : ""}</td><td class="num c-qty">${t.qty}</td><td class="num c-px">${price(t.avg_entry)} → ${price(t.avg_exit)}</td>
-      <td class="c-held">${held(t)}</td><td class="num c-pnl ${cls(t.pnl)}"><b>${inr(t.pnl)}</b>${t.plan && (report.settings.include_late_stops || !t.plan.late) ? `<br><span class="s">${fmtR(t.plan.r)}</span>` : ""}</td><td class="c-flags"><span class="badges">${t.setup ? `<span class="badge">${esc(t.setup)}</span>` : ""}${moodTag(t)}${t.chart ? `<span class="badge">Chart</span>` : ""}${flags(t)}</span></td></tr>`).join("") + `</tbody>`;
+      <td class="c-held">${held(t)}</td><td class="num c-pnl ${cls(t.pnl)}"><b>${inr(t.pnl)}</b>${t.plan && (report.settings.include_late_stops || !t.plan.late) ? `<br><span class="s">${fmtR(t.plan.r)}</span>` : ""}</td><td class="c-flags"><span class="badges">${t.strategy ? `<span class="badge strong">${esc(strategyOf(t).name)}</span>` : ""}${t.setup ? `<span class="badge">${esc(t.setup)}</span>` : ""}${moodTag(t)}${t.chart ? `<span class="badge">Chart</span>` : ""}${flags(t)}</span></td></tr>`).join("") + `</tbody>`;
 }
 function renderTradeTables(r) {
   const none = t => `<tbody><tr><td class="empty">${t}</td></tr></tbody>`;
@@ -678,8 +679,48 @@ function openTrade(id) {
     ${facts([["In", `${price(t.avg_entry)}<br><span class="note">${when(t.entry)}</span>`], ["Out", t.expired ? "Expired worthless" : `${price(t.avg_exit)}<br><span class="note">${when(t.exit)}</span>`], ["Held for", held(t)], ["Before charges", inr(t.gross)], ["Charges", inr(t.charges, false)], ...chargeRows(t.charges_detail)])}
     ${oddTime(t).map(o => `<div class="msg" style="background:var(--flag-soft);color:var(--flag-ink)">Your broker's file records the ${o.when} at <b>${fmtTime(o.time)}</b>, after the 15:30 close. The app shows it exactly as the file has it. Check it against your contract note for ${fmtDate(o.time)}.</div>`).join("")}
     <h3>When you took it</h3>${facts([["Trade of the day", `Number ${t.nth}`]].concat(t.time_known ? [["Day's booked P&L before it", inr(t.day_pnl_before), cls(t.day_pnl_before)]] : [], t.revenge_gap_min !== null && t.revenge_gap_min !== undefined ? [["Time since your last loss", `${Math.round(t.revenge_gap_min)} min`]] : []))}
+    ${strategyOf(t) ? (s => `<h3>Part of a strategy: ${esc(s.name.toLowerCase())}</h3><p class="note">${esc(s.about)} ${s.net === null ? "It's still open, so there's no result yet." : `As one trade: <b class="${cls(s.net)}">${inr(s.net)}</b>.`}</p>${stLegs(s)}<div class="panel-st">${stBtn(s)}</div>`)(strategyOf(t)) : ""}
+    <h3>Trades like this, before you took it</h3>${likeThis(report.similar.entries[t.id], t.id, true)}
     ${others.length ? `<h3>Other trades that day</h3>${tradeList(others)}` : `<p class="note">Your only trade that day.</p>`}`);
   fillChart();
+}
+
+/* ---------- Strategies and pattern notes ---------- */
+/* Option strategies: contracts held together, shown as one trade. Matched in strategies.py. */
+const strategyOf = t => t.strategy ? report.strategies.list.find(s => s.id === t.strategy) : null;
+const stLegs = s => `<ul class="st-legs">${s.legs.map(l => `<li><span>${l.direction === "LONG" ? "Bought" : "Sold"} ${l.qty} ${l.id ? `<button type="button" class="linkbtn" data-trade="${l.id}">${esc(l.name)}</button>` : esc(l.name)}<br><span class="note">${price(l.avg_entry)} → ${l.id === null ? "still open" : l.expired ? "expired worthless" : price(l.avg_exit)}</span></span><b class="tnum nw ${cls(l.net)}">${l.net === null ? "–" : inr(l.net)}</b></li>`).join("")}</ul>`;
+const stBtn = (s, apart) => `<button type="button" class="linkbtn" data-st="${apart ? "join" : "split"}" data-refs="${esc(JSON.stringify(s.refs))}">${apart ? "Count as one trade" : "Count separately"}</button>`;
+function renderStrategies(r) {
+  const S = r.strategies, card = (s, apart) => `<article class="card"><div class="st-head"><h3>${esc(s.name)}, ${esc(s.on)}</h3><b class="tnum nw ${cls(s.net)}">${s.net === null ? "Still open" : inr(s.net)}</b></div>
+    <p class="note">${fmtDate(s.entry)}, ${fmtTime(s.entry)}${s.exit ? ` to ${s.exit.slice(0, 10) === s.in_date ? "" : fmtDate(s.exit) + ", "}${fmtTime(s.exit)}` : ""}</p>${stLegs(s)}${stBtn(s, apart)}</article>`;
+  $("stTypes").innerHTML = S.types.length ? S.types.map(x => {
+    groupLists.push({ ids: x.trade_ids, title: x.name + "s" });
+    const v = LIKE[x.verdict];
+    return `<article class="card"><h3>${esc(x.name)} <span class="badge ${v[0]}">${v[1]}</span></h3><p class="note">${esc(x.about)}</p>${x.n ? `<div class="habit-num" style="flex-wrap:wrap"><span class="amount-l ${cls(x.net)}">${inr(x.net)}</span><span class="note">from ${x.n}, ${x.win_rate}% won, <span class="nw">${inr(x.avg)}</span> on average</span></div>
+      <p class="note">${x.n < S.min ? `It takes ${S.min} finished ones to say anything useful.` : x.driven ? `Most of this result is one of them. Without it: ${inr(x.without_top)}.` : `Without the biggest one: ${inr(x.without_top)}.`}${x.open ? ` ${x.open} still open.` : ""}</p><button type="button" class="linkbtn" data-group="${groupLists.length - 1}">See these trades</button>` : `<p class="note mt-1">None finished yet. ${x.open} still open.</p>`}</article>`; }).join("")
+    : `<div class="card empty" style="grid-column:1/-1">No strategies in your trades yet. When you hold a matching set together, such as a bought call and a bought put, it shows up here by itself.</div>`;
+  $("stNote").textContent = S.types.length && S.single.n ? `For comparison, your ${plural(S.single.n, "single trade")} won ${S.single.win_rate}% and averaged ${inr(S.single.avg)}. Win rates on the other screens still count each contract. A record of the past, not a prediction.` : "";
+  $("stListSec").hidden = !S.list.length; $("stList").innerHTML = S.list.slice().reverse().map(s => card(s)).join("");
+  $("stApartSec").hidden = !S.separate.length; $("stApart").innerHTML = S.separate.slice().reverse().map(s => card(s, true)).join("");
+}
+async function saveStrategy(b) {
+  const separate = b.dataset.st === "split";
+  b.disabled = true; const r = await post("/api/strategies", { refs: JSON.parse(b.dataset.refs), separate }); b.disabled = false; if (!r) return;
+  if ($("panel").open) $("panel").close();
+  render(r); toast(separate ? "Counted as separate trades. You can undo this in Patterns, Strategies." : "Counted as one trade.");
+}
+
+/* How earlier trades like this one had gone. Past results only; see similar.py. */
+const LIKE = { profit: ["good", "Profitable so far"], loss: ["bad", "Loss-making so far"], one: ["", "Mostly one trade"], even: ["", "About even so far"], early: ["", "Too few to judge"] };
+const likeThis = (lines, ref, full) => !lines || !lines.length ? `<p class="note">Your file has no time for this trade, so there's nothing to match it with.</p>` :
+  `<ul class="like">${lines.map(l => `<li><b>${esc(l.label)}</b><span class="badge ${LIKE[l.verdict][0]}">${LIKE[l.verdict][1]}</span><br><span class="note">${esc(l.text)}${full && l.more ? " " + esc(l.more) : ""}${full && l.wider ? " Too few matched more closely, so this is a wider group." : ""}</span>${full && l.n ? ` <button type="button" class="linkbtn" data-like="${esc(l.key)}" data-ref="${esc(String(ref))}" data-title="${esc(l.label)}">See ${l.n === 1 ? "it" : "them"}</button>` : ""}</li>`).join("")}</ul>`;
+/* One row per decision to enter: closing in parts or holding a strategy doesn't repeat the note. */
+const entryName = t => { const s = strategyOf(t); return s ? `${esc(s.name)}, ${esc(s.on)}` : esc(t.name); };
+const entriesOn = date => { const seen = {}; onDay(date).filter(t => t.in_date === date).forEach(t => { const k = t.strategy ? "s" + t.strategy : t.key + t.entry + t.direction; (seen[k] = seen[k] || { t, net: 0 }).net += t.net; }); return Object.values(seen).sort((a, b) => a.t.entry < b.t.entry ? -1 : a.t.entry > b.t.entry ? 1 : a.t.id - b.t.id); };
+async function seeLike(b) {
+  const ref = b.dataset.ref, x = await post("/api/similar", { ref: /^\d+$/.test(ref) ? +ref : ref, key: b.dataset.like }); if (!x) return;
+  document.querySelectorAll("dialog[open]").forEach(d => d.close());
+  showTrades({ ids: new Set(x.ids), idsTitle: b.dataset.title });
 }
 
 /* ---------- Settings ---------- */
@@ -913,6 +954,8 @@ function rvResult() {
     <h3 style="margin:18px 0 8px">Your rules</h3>
     ${v.rules.map(r => `<div class="rv-rule"><b>${esc(r.name)}</b><span class="badge ${RV_BADGE[r.status][0]}">${RV_BADGE[r.status][1]}</span><span class="note">${esc(r.text)}</span></div>`).join("")}
     ${cost}
+    ${d.trades_taken ? `<h3 class="like-sub">How trades like these had gone</h3><p class="note" style="margin-bottom:10px">Your record just before each trade. It describes the past and can't say how the next one goes.</p>
+      ${entriesOn(rv.date).map(x => `<div class="like-trade"><div><b>${entryName(x.t)}${x.t.time_known ? ` <span class="note nw">${fmtTime(x.t.entry)}</span>` : ""}</b><span class="nw"><span class="note">This one</span> <b class="tnum ${cls(x.net)}">${inr(x.net)}</b></span></div>${likeThis(report.similar.entries[x.t.id], x.t.id, true)}</div>`).join("")}` : ""}
     ${v.before ? `<p class="note mt-1">After ${fmtDate(v.before.date)}, the one thing was: ${esc(v.before.title.replace(/^[A-Z]/, x => x.toLowerCase()))}. This day: <b>${{ kept: "kept", broken: "broken again", not_tested: "not tested", unknown: "can't tell" }[v.before.status]}</b>.</p>` : ""}
     ${inWeek ? `<p class="note mt-1">This week's commitment: ${esc(A.text)}. <span class="badge ${(COMMIT_BADGE[A.status] || [""])[0]}">${(COMMIT_BADGE[A.status] || ["", A.status])[1]}</span></p>` : ""}
     <div class="rv-foot"><span class="note">${v.reviewed ? "You've reviewed this day." : ""}</span>${v.reviewed ? `<button type="button" class="btn" data-close>Close</button>` : `<button type="button" class="btn" id="rvDone">Finish review</button>`}</div>`;
@@ -1314,6 +1357,10 @@ document.addEventListener("click", async e => {
   }
   if (e.target.closest('[data-step="add"]')) { $("importBtn").click(); return; }
   if (e.target.closest("[data-pick-files]")) { $("fileInput").click(); return; }
+  const st = e.target.closest("[data-st]");
+  if (st) { saveStrategy(st); return; }
+  const like = e.target.closest("[data-like]");
+  if (like) { seeLike(like); return; }
   const cOpen = e.target.closest("[data-chart-open],[data-chart-pick],[data-chart-remove]");
   if (cOpen) {
     const d = cOpen.dataset;

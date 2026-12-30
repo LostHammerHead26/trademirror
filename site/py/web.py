@@ -26,7 +26,9 @@ import playbook
 import replay
 import review
 import risk
+import similar
 import simulator
+import strategies
 import tagging
 import uploads
 
@@ -56,7 +58,7 @@ DEFAULT_SETTINGS = {
 }
 
 FRIENDLY = (journal.TradebookError, risk.StopError, commitments.CommitmentError, simulator.ScenarioError,
-            playbook.CheckError, review.ReviewError, pictures.PictureError)
+            playbook.CheckError, review.ReviewError, pictures.PictureError, strategies.StrategyError)
 
 
 # ---------------------------------------------------------------- storage
@@ -170,6 +172,11 @@ def picture_folder(own):
     return os.path.join(DATA_DIR, "pictures" if own else "sample_pictures")
 
 
+def strategies_file(own):
+    """"Count separately" choices made on the sample are kept apart from the visitor's own, and aren't backed up."""
+    return os.path.join(DATA_DIR, "strategies.json" if own else "sample_strategies.json")
+
+
 def finish_review(incoming):
     review.finish(build_report(), incoming.get("date"), review_file(use_own()))
 
@@ -185,7 +192,8 @@ def build_report():
             fills, skipped = journal.parse_tradebook_bytes(f.read())
     files = uploads.listing()
     ledger = uploads.combined_ledger() if own else None
-    report = journal.analyze(fills, s, datetime.now(IST).date() if own else SAMPLE_DAY, None, ledger)
+    report = journal.analyze(fills, s, datetime.now(IST).date() if own else SAMPLE_DAY, None, ledger,
+                             separate=strategies.load(strategies_file(own)))
     trades = report["trades"]
     report["has_ledger"] = bool(files["ledger"])
     report["files"] = files
@@ -209,6 +217,8 @@ def build_report():
     report["scenarios"] = simulator.saved_view(trades) if own else []
     report["playbook"] = playbook.build(trades)
     report["indices"] = playbook.indices(trades)
+    report["similar"] = similar.build(trades, report["open_positions"], report["rules"], report["strategies"]["list"])
+    report["strategies"].update(similar.strategy_types(report["strategies"]["list"], trades))
     report["moods"] = insights.MOODS
     report["discipline"] = audit.discipline(trades)
     report["discipline"]["level"] = audit.level(report["discipline"]["score"])
@@ -299,7 +309,7 @@ def add_file(kind, data, name):
 
 BACKUP_FORMAT = "trademirror-backup"
 JSON_FILES = {"settings.json": dict, "uploads.json": list, "notes.json": dict, "trade_tags.json": dict,
-              "commitments.json": (dict, list), "scenarios.json": (dict, list), "reviews.json": dict}
+              "commitments.json": (dict, list), "scenarios.json": (dict, list), "reviews.json": dict, "strategies.json": dict}
 UPLOAD_NAME = re.compile(r"(tradebook|ledger)-[0-9]{8}-[0-9]{6}-[0-9a-f]{6}\.(csv|xlsx)")
 PICTURE_NAME = re.compile(r"pictures/[0-9a-f]{32}\.jpg")
 BAD_BACKUP = "That isn't a TradeMirror backup, or it's damaged. Nothing was changed."
@@ -425,6 +435,16 @@ def _check(incoming):
     return playbook.check(r["trades"], incoming, r["rules"], r["commitments"]["active"])
 
 
+def _similar(incoming):
+    """The earlier trades behind one pattern note."""
+    r = build_report()
+    return {"ids": similar.matches(r["trades"], r["open_positions"], r["rules"], incoming.get("ref"), incoming.get("key"), r["strategies"]["list"])}
+
+
+def _count_strategy(incoming):
+    strategies.choose(strategies_file(use_own()), build_report(), incoming.get("refs"), incoming.get("separate") is True)
+
+
 def _set_stop(incoming):
     key = incoming.get("key")
     trade = next((t for t in build_report()["trades"] if t.get("note_key") == key), None)
@@ -464,6 +484,7 @@ CHANGES = {
     "/api/scenario/save": _save_scenario,
     "/api/scenario/delete": lambda i: simulator.delete(str(i.get("id") or "")),
     "/api/review/done": finish_review,
+    "/api/strategies": _count_strategy,
     "/api/erase": lambda i: _clear_data(),
 }
 
@@ -484,6 +505,8 @@ def _route(path, body, name):
         return pictures.read(_json(body).get("chart"), picture_folder(use_own()))
     if path == "/api/check":
         return _check(_json(body))
+    if path == "/api/similar":
+        return _similar(_json(body))
     if path == "/api/simulate":
         return simulator.simulate(build_report()["trades"], _json(body).get("rules"))
     if path == "/api/backup":

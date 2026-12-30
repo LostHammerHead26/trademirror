@@ -23,6 +23,7 @@ import threading
 from collections import defaultdict
 from datetime import datetime
 
+import strategies
 from insights import drawdown
 from journal import inr
 
@@ -117,13 +118,13 @@ def replay(trades, rules):
             why = "expiry"
         elif timed and "block_window" in rules and rules["block_window"]["from"] <= entered.strftime("%H:%M") < rules["block_window"]["to"]:
             why = "window"
-        elif "trade_limit" in rules and len(today) >= rules["trade_limit"]:
+        elif "trade_limit" in rules and strategies.unit(t) not in {strategies.unit(k) for k in today} and strategies.count(today) >= rules["trade_limit"]:
             why = "limit"
         elif "daily_stop" in rules and sum(k["net"] for k in booked) <= -rules["daily_stop"]:
             why = "stop"
         elif "cool_off" in rules:
-            losses = [k for k in booked if k["net"] < 0]
-            if losses and (entered - max(_dt(k["exit"]) for k in losses)).total_seconds() / 60 < rules["cool_off"]:
+            losses = strategies.losses(booked)
+            if losses and (entered - max(_dt(x) for x in losses)).total_seconds() / 60 < rules["cool_off"]:
                 why = "cool_off"
         if why:
             blocked[t["id"]] = why

@@ -14,6 +14,8 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict, deque
 from datetime import date, datetime, time, timedelta
 
+import strategies
+
 # ---------------------------------------------------------------- reading the file
 
 # Different brokers name their columns differently. Each field lists the names we accept
@@ -470,14 +472,30 @@ def rules_from_settings(settings):
     }
 
 
+def match_strategies(trips, open_positions, separate):
+    """Mark contracts held together as one strategy, on closed trips and open positions. See strategies.py."""
+    rows = [{"id": t["id"], "key": t["key"], "side": t["side"], "qty": t["qty"], "entry": t["in_ts"], "exit": t["out_ts"], "time_known": t["time_known"]} for t in trips]
+    rows += [{"id": f"open:{p['key']}", "key": p["key"], "side": 1 if p["direction"] == "LONG" else -1, "qty": l["qty"],
+              "entry": datetime.fromisoformat(l["since"]), "exit": None, "time_known": l["time_known"]} for p in open_positions for l in p["lots"]]
+    found = strategies.both(rows, separate)
+    of = {i: n for n, s in enumerate(found[0], 1) for i in s["ids"]}
+    for t in trips:
+        t["strategy"] = of.get(t["id"])
+    for p in open_positions:
+        p["strategy"] = of.get(f"open:{p['key']}")
+    return found
+
+
 def tag_trips(trips, rules):
-    """Walk each day in entry order and record the rule state at the moment each trip was entered."""
+    """Walk each day in entry order and record the rule state at the moment each trip was entered.
+    A strategy is one trade: its contracts share a number, and only its overall result can be a loss."""
     by_day = defaultdict(list)
     for t in trips:
         by_day[t["in_date"]].append(t)
     for d, day in by_day.items():
-        for n, t in enumerate(day, 1):
-            t["nth"] = n
+        number = {}
+        for t in day:
+            n = t["nth"] = number.setdefault(strategies.unit(t), len(number) + 1)
             t["over_limit"] = bool(rules["max_trades"]) and n > rules["max_trades"]
             t["expiry_day"] = bool(t["expiry"]) and t["expiry"] == t["out_date"]
             t["held_into_expiry"] = bool(t["is_option"] and t["expiry"] and t["in_date"] < t["expiry"] <= t["out_date"])
@@ -490,10 +508,9 @@ def tag_trips(trips, rules):
                 realised = sum(x["net"] for x in closed)
                 t["day_pnl_before"] = round(realised, 2)
                 t["after_stop"] = bool(rules["daily_loss"]) and realised <= -rules["daily_loss"]
-                losses = [x for x in closed if x["net"] < 0]
+                losses = strategies.losses(closed, "out_ts")
                 if losses:
-                    last = max(losses, key=lambda x: x["out_ts"])
-                    gap = (t["in_ts"] - last["out_ts"]).total_seconds() / 60
+                    gap = (t["in_ts"] - max(losses)).total_seconds() / 60
                     t["revenge_gap_min"] = round(gap, 1)
                     t["revenge"] = gap <= rules["cool_off"]
             t["broke"] = t["over_limit"] or t["after_stop"] or t["revenge"] or (rules["no_expiry"] and t["expiry_day"])
@@ -573,12 +590,13 @@ def _stats(ts):
 
 # ---------------------------------------------------------------- the full report
 
-def analyze(fills, settings, today: date | None = None, exact_day_charges=None, ledger=None):
+def analyze(fills, settings, today: date | None = None, exact_day_charges=None, ledger=None, separate=()):
     today = today or date.today()
     per_fill = float(settings.get("charges_per_fill", 19) or 0)
     rates = settings.get("charge_rates") or None
     trips, open_positions, charges = build_trips(fills, today, per_fill, exact_day_charges, ledger, rates)
     rules = rules_from_settings(settings)
+    found, apart = match_strategies(trips, open_positions, separate)
     tag_trips(trips, rules)
     max_trades, loss_limit, window = rules["max_trades"], rules["daily_loss"], int(rules["cool_off"])
 
@@ -600,12 +618,12 @@ def analyze(fills, settings, today: date | None = None, exact_day_charges=None, 
         s = _stats(closed)
         day_detail = _detail(closed)
         days.append({
-            "date": d.isoformat(), "weekday": d.strftime("%a"), "trades_taken": len(taken),
+            "date": d.isoformat(), "weekday": d.strftime("%a"), "trades_taken": strategies.count(taken), "contracts_taken": len(taken),
             "trades_closed": s["trades"], "pnl": s["pnl"], "gross": s["gross"], "charges": s["charges"],
             "charges_detail": day_detail,
             "charges_exact": bool(closed) and all(x in charges["exact_days"] for t in closed for x in (t["in_date"], t["out_date"])),
             "win_rate": s["win_rate"], "worst_point": round(worst, 2),
-            "broke_max_trades": bool(max_trades and len(taken) > max_trades),
+            "broke_max_trades": bool(max_trades and strategies.count(taken) > max_trades),
             "hit_loss_limit": bool(loss_limit and worst <= -loss_limit),
             "trades_after_limit": sum(1 for t in taken if t["after_stop"]),
             "clean": not any(t["broke"] for t in taken),
@@ -635,7 +653,7 @@ def analyze(fills, settings, today: date | None = None, exact_day_charges=None, 
             rule_breaks.append({
                 "date": d["date"], "rule": "Max trades per day",
                 "detail": f"{d['trades_taken']} trades taken (limit {max_trades}). "
-                          f"The {_plural(len(extra), 'extra trade')} netted {inr(sum(t['net'] for t in extra))}.",
+                          f"The {_plural(strategies.count(extra), 'extra trade')} netted {inr(sum(t['net'] for t in extra))}.",
             })
         if d["hit_loss_limit"]:
             after = [t for t in by_entry_day.get(dd, []) if t["after_stop"]]
@@ -723,7 +741,7 @@ def analyze(fills, settings, today: date | None = None, exact_day_charges=None, 
             "nth": t["nth"], "nth_of_day": t["nth"], "day_pnl_before": t["day_pnl_before"],
             "over_limit": t["over_limit"], "after_stop": t["after_stop"], "revenge": t["revenge"],
             "expiry_day": t["expiry_day"], "held_into_expiry": t["held_into_expiry"], "broke": t["broke"],
-            "flags": t["flags"], "revenge_gap_min": t["revenge_gap_min"],
+            "flags": t["flags"], "revenge_gap_min": t["revenge_gap_min"], "strategy": t["strategy"],
             "minutes_held": round((t["out_ts"] - t["in_ts"]).total_seconds() / 60, 1),
         })
 
@@ -738,4 +756,6 @@ def analyze(fills, settings, today: date | None = None, exact_day_charges=None, 
         "charge_labels": CHARGE_PARTS,
         "rules": rules, "headline": headline, "days": days, "patterns": patterns, "rule_breaks": rule_breaks,
         "weekly": weekly, "trades": out_trades, "open_positions": open_positions,
+        "strategies": {"list": strategies.describe(found, out_trades, open_positions),
+                       "separate": strategies.describe(apart, out_trades, open_positions)},
     }
