@@ -17,6 +17,7 @@ from datetime import date, datetime, timedelta, timezone
 import audit
 import combos
 import commitments
+import habits
 import home
 import insights
 import journal
@@ -205,6 +206,7 @@ def build_report():
     report["by_setup"] = risk.by_setup(trades, s["include_late_stops"])
     report["audit"] = audit.rule_audit(trades, report["rules"])
     insights.rate_habits(report["patterns"], trades)
+    habits.attach(report)   # after the line above: these three are counted per entry and rate themselves
     report["headline"] = insights.headline(report["patterns"])
     report["habit"] = (insights.main_habit(report["patterns"]) or {}).get("key")
     report["insights"] = insights.build(report)

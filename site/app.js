@@ -1,5 +1,9 @@
 /* ---------- Helpers ---------- */
-const FLAG = { overtrading: "Over trade limit", revenge: "Soon after a loss", held_into_expiry: "Held into expiry", after_loss_limit: "Past loss limit", expiry_day: "Expiry-day trade" };
+const FLAG = { overtrading: "Over trade limit", revenge: "Soon after a loss", held_into_expiry: "Held into expiry", after_loss_limit: "Past loss limit", expiry_day: "Expiry-day trade", averaging_down: "Averaged down", oversized: "Oversized", held_loser: "Loser held long" };
+const units = p => { const [one, many] = p.unit || ["trade", "trades"]; return `${p.count} ${p.count === 1 ? one : many}`; };   // some habits count adds or entries, not trades
+/* Habits already seen on something still open. There is no result until it closes. */
+const openHabits = list => { const f = [...new Set(list.flatMap(t => t.flags))].filter(k => k === "averaging_down" || k === "oversized"); return f.length ? `<span class="badges" style="margin:4px 0">${f.map(k => `<span class="badge flag">${FLAG[k]}</span>`).join("")}<span class="note">No result until it closes</span></span>` : ""; };
+const openHabitsOf = key => openHabits(report.open_entries.filter(t => t.key === key));
 const CONF = { strong: "Strong evidence", leaning: "Leaning, not proven", early: "Too early to judge" };
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])).replace(/([+−])₹/g, "$1\u2060₹"); // keeps "+₹775" on one line
@@ -30,7 +34,7 @@ const picked = new Set();   // note keys of trades selected for bulk tagging
 let filter = blank(), sort = { key: "entry", dir: -1 };
 
 /* Requests go to a background worker in this browser (worker.js), never to a server. */
-const engine = new Worker("worker.js?v=10", { type: "module" }), waiting = new Map();
+const engine = new Worker("worker.js?v=11", { type: "module" }), waiting = new Map();
 let engineFailed = false, nextId = 1;
 const START_ERROR = "The app couldn't start. Check your internet connection and reload the page. It needs an up-to-date Chrome, Edge, Firefox or Safari.";
 function failEngine() {
@@ -129,7 +133,7 @@ function renderHabit(r) {
   const p = r.patterns.find(x => x.key === r.habit), foot = `<p class="foot"><a class="linkbtn" href="#habitsTab">See every habit</a></p>`;
   $("habitCard").innerHTML = p
     ? `<h2 class="kicker">One habit to ${p.conf === "strong" ? "fix" : "watch"}</h2><h3>${esc(p.title)}</h3><span class="amount-l ${cls(p.pnl)}">${inr(p.pnl)}</span>
-       <p class="note">From ${plural(p.count, "trade")}. Won ${pct(p.win_rate)}, against ${pct(p.others_win_rate)} on your others.${p.driven ? ` Mostly one trade: without it, ${inr(p.without_top)}.` : ""}</p>
+       <p class="note">${p.label ? `${esc(p.label)}${p.estimate ? ", an estimate" : ""}. ` : ""}From ${units(p)}. Won ${pct(p.win_rate)}, against ${pct(p.others_win_rate)} on your others.${p.driven ? ` Mostly one ${(p.unit || ["trade"])[0]}: without it, ${inr(p.without_top)}.` : ""}</p>
        <span class="badge ${p.conf === "strong" ? "strong" : "flag"}">${CONF[p.conf]}</span><button class="btn ghost" data-pattern="${p.key}">See these trades</button>${foot}`
     : `<h2 class="kicker">One habit to fix</h2><h3>None yet</h3><p class="note">${esc(r.headline || "None of the habits this app checks has lost you money.")}</p>${foot}`;
 }
@@ -416,16 +420,22 @@ function shiftMonth(n) {
 function renderPatterns(r) {
   const confBadge = c => c === "strong" ? `<span class="badge strong">${CONF.strong}</span>` : c === "leaning" ? `<span class="badge flag">${CONF.leaning}</span>` : c === "early" ? `<span class="badge">${CONF.early}</span>` : "";
   const order = { strong: 0, leaning: 1, early: 2 };
-  const list = r.patterns.slice().sort((a, b) => (!a.count - !b.count) || (order[a.conf] ?? 3) - (order[b.conf] ?? 3) || a.pnl - b.pnl);
+  const list = r.patterns.slice().sort((a, b) => (!a.count - !b.count) || (a.loss_only || 0) - (b.loss_only || 0) || (order[a.conf] ?? 3) - (order[b.conf] ?? 3) || a.pnl - b.pnl);
+  const waiting = p => p.open ? `<p class="note mt-1">${p.open} still open, so there's no result for ${p.open === 1 ? "it" : "them"} yet.</p>` : "";
+  const list1 = p => p.label && p.trade_ids.length !== p.count ? `<p class="note mt-1">Filled or closed in parts, so the list shows ${plural(p.trade_ids.length, "trade")}.</p>` : "";
+  const story = p => p.loss_only ? `<p class="note">Every trade here is a loss by definition, so there's no win rate to compare. This isn't what the habit cost you: without price history, the app can't know what an earlier exit would have saved.</p>`
+    : `<div class="cmp"><div class="note">Win rate</div>
+         <div class="r"><span>These ${p.unit ? p.unit[1] : "trades"}</span><span class="track"><i style="width:${p.win_rate}%"></i></span><b>${pct(p.win_rate)}</b></div>
+         <div class="r other"><span>Your others</span><span class="track"><i style="width:${p.others_win_rate || 0}%"></i></span><b>${pct(p.others_win_rate)}</b></div></div>
+       ` + (p.estimate ? `<p class="note">An estimate: the share of each result that came from the quantity above your usual, winners and losers alike. In full, ${p.count === 1 ? "this entry" : "these entries"} netted ${inr(p.trades_net)}. Without the extra size your total would be about ${inr(p.pnl_without)}.</p>`
+      : `<p class="note">Averaged ${inr(p.avg_pnl)} ${p.unit ? "an " + p.unit[0] : "a trade"}, against ${inr(p.others_avg_pnl)} on your others. Without them your total would be ${inr(p.pnl_without)}.</p>`)
+      + (p.key === "averaging_down" ? `<p class="note mt-1">An add always starts at a better price than your average, so a profit here doesn't show that the whole position did well.</p>` : "");
   $("patternCards").innerHTML = list.map(p => `<article class="card"><div class="row-top"><h3>${esc(p.title)}</h3>${p.count ? confBadge(p.conf) : ""}</div><p class="sub">${esc(p.explain)}</p>` + (!p.enabled
     ? `<p style="margin-top:14px">This rule is off. <a class="linkbtn" href="#rulesSec">Set it in Settings</a> to measure it.</p>`
-    : !p.count ? `<div class="habit-num"><span class="amount-l">None</span></div><p class="note">No trades matched this habit.</p>`
-    : `<div class="habit-num"><span class="amount-l ${cls(p.pnl)}">${inr(p.pnl)}</span><span class="note">from ${plural(p.count, "trade")}</span></div>
-       <div class="cmp"><div class="note">Win rate</div>
-         <div class="r"><span>These trades</span><span class="track"><i style="width:${p.win_rate}%"></i></span><b>${pct(p.win_rate)}</b></div>
-         <div class="r other"><span>Your others</span><span class="track"><i style="width:${p.others_win_rate || 0}%"></i></span><b>${pct(p.others_win_rate)}</b></div></div>
-       <p class="note">Averaged ${inr(p.avg_pnl)} a trade, against ${inr(p.others_avg_pnl)} on your others. Without them your total would be ${inr(p.pnl_without)}.</p>
-       ${p.driven ? `<p class="note mt-1"><b>Mostly one trade:</b> without its biggest (${inr(p.top_net)}), these trades netted ${inr(p.without_top)}.</p>` : ""}
+    : !p.count ? `<div class="habit-num"><span class="amount-l">${p.open ? "No result yet" : "None"}</span></div>${p.open ? waiting(p) : `<p class="note">${p.judged === 0 ? "Not checked yet: it takes 10 earlier trades in the same index or stock to know your usual." : "No trades matched this habit."}</p>`}`
+    : `${p.label ? `<p class="note" style="margin-top:14px">${esc(p.label)}</p>` : ""}<div class="habit-num"${p.label ? ` style="margin-top:2px"` : ""}><span class="amount-l ${cls(p.pnl)}">${inr(p.pnl)}</span><span class="note">from ${units(p)}</span></div>
+       ${story(p)}
+       ${p.driven ? `<p class="note mt-1"><b>Mostly one ${(p.unit || ["trade"])[0]}:</b> without the biggest (${inr(p.top_net)}), ${p.label ? "this would be" : "these trades netted"} ${inr(p.without_top)}.</p>` : ""}${p.label ? waiting(p) + list1(p) : ""}
        ${p.key === "expiry_day" && !r.settings.no_expiry ? `<p class="note mt-1">Your no-expiry rule is off; this is measured anyway.</p>` : ""}
        <div class="btns"><button class="btn ghost" data-pattern="${p.key}">See these trades</button></div>`) + `</article>`).join("");
 }
@@ -605,7 +615,7 @@ function renderTradeTables(r) {
   $("days").innerHTML = r.days.length ? `<thead><tr><th>Date</th><th class="num">Trades</th><th class="num">Net P&amp;L</th><th class="num">Win rate</th><th class="num">Lowest point</th><th>Rules</th></tr></thead><tbody>` + r.days.slice().reverse().map(d => `<tr class="click" data-day="${d.date}"><td><button class="linkbtn">${fmtDate(d.date)}</button></td><td class="num">${d.trades_taken}</td><td class="num ${cls(d.pnl)}"><b>${inr(d.pnl)}</b></td><td class="num">${pct(d.win_rate)}</td><td class="num">${inr(d.worst_point)}</td><td><span class="badges">${dayFlags(d)}</span></td></tr>`).join("") + `</tbody>` : none("No trading days in this data.");
   const op = r.open_positions;
   $("openSec").hidden = !op.length; $("noPositions").hidden = !!op.length;
-  $("open").innerHTML = `<thead><tr><th>Instrument</th><th>Side</th><th class="num">Qty</th><th class="num">Avg price</th><th>Since</th><th>Note</th></tr></thead><tbody>` + op.map(p => `<tr><td>${esc(p.name)}</td><td>${p.direction === "LONG" ? "Bought" : "Sold"}</td><td class="num">${p.qty}</td><td class="num">${price(p.avg_price)}</td><td>${fmtDate(p.since)}</td><td class="wrap">${esc(p.note)}</td></tr>`).join("") + `</tbody>`;
+  $("open").innerHTML = `<thead><tr><th>Instrument</th><th>Side</th><th class="num">Qty</th><th class="num">Avg price</th><th>Since</th><th>Note</th></tr></thead><tbody>` + op.map(p => `<tr><td>${esc(p.name)}</td><td>${p.direction === "LONG" ? "Bought" : "Sold"}</td><td class="num">${p.qty}</td><td class="num">${price(p.avg_price)}</td><td>${fmtDate(p.since)}</td><td class="wrap">${openHabitsOf(p.key)}${esc(p.note)}</td></tr>`).join("") + `</tbody>`;
 }
 const dayFlags = d => d.clean && !d.hit_loss_limit ? "Kept" : (d.broke_max_trades ? '<span class="badge flag">Over trade limit</span>' : "") + (d.hit_loss_limit ? '<span class="badge flag">Hit loss limit</span>' : "") + (!d.clean && !d.broke_max_trades && !d.hit_loss_limit ? '<span class="badge flag">Broke a rule</span>' : "");
 
@@ -642,7 +652,7 @@ function openDay(date) {
     ${breaks.length ? `<div class="msg" style="background:var(--flag-soft);color:var(--flag-ink)">${breaks.map(b => `<p><b>${esc(b.rule)}.</b> ${esc(b.detail)}</p>`).join("")}</div>` : d.clean ? `<div class="msg ok">You kept every rule this day.</div>` : `<div class="msg" style="background:var(--flag-soft);color:var(--flag-ink)">A trade this day broke one of your rules.</div>`}
     ${report.replays[date].events.length ? `<button type="button" class="btn ghost" style="margin:14px 0 22px" data-replay="${date}">Replay this day</button>` : ""}
     <h3>Trades</h3>${tradeList(list)}
-    ${report.open_entries.filter(t => t.in_date === date).map(t => `<p class="note mt-1">Still open: <b>${esc(t.name)}</b>, ${t.direction === "LONG" ? "bought" : "sold"} ${t.qty} at ${price(t.avg_entry)}${t.time_known ? `, ${fmtTime(t.entry)}` : ""}.</p>`).join("")}`);
+    ${report.open_entries.filter(t => t.in_date === date).map(t => `<p class="note mt-1">Still open: <b>${esc(t.name)}</b>, ${t.direction === "LONG" ? "bought" : "sold"} ${t.qty} at ${price(t.avg_entry)}${t.time_known ? `, ${fmtTime(t.entry)}` : ""}.</p>${openHabits([t])}`).join("")}`);
 }
 function planBox(t) {
   const p = t.plan, side = t.direction === "LONG" ? `You bought at ${price(t.avg_entry)}, so the stop must be below that.` : `You sold at ${price(t.avg_entry)}, so the stop must be above that.`;
@@ -1194,7 +1204,7 @@ function mcHtml(m) {
     ${b ? `<h3>Compared with ${esc(b.name)}</h3><table><thead><tr><th></th><th>${fmt(m.month + "-01", { month: "short" })}</th><th>${esc(b.name.slice(0, 3))}</th><th>Change</th></tr></thead><tbody>${b.rows.map(r => `<tr><th scope="row">${esc(r.label)}</th><td>${mcVal(r.now, r.kind)}</td><td>${mcVal(r.before, r.kind)}</td><td>${mcDiff(r.change, r.kind)}</td></tr>`).join("")}</tbody></table>${b.note ? `<p class="note mt-1">${esc(b.note)}</p>` : ""}` : `<p class="note mt-1">This is your first month here, so there's nothing to compare it with yet.</p>`}
     ${m.rules.length && m.trading_days ? `<h3>Your rules</h3><p class="note">You kept every rule on ${m.clean_days} of ${plural(m.trading_days, "trading day")}. Judged against the rules you have set now.${m.rules.filter(r => r.status === "broken").length > 1 ? " One trade can count under more than one rule." : ""}</p>
     ${m.rules.map(r => `<div class="rv-rule"><b>${esc(r.name)}</b><span class="badge ${RV_BADGE[r.status][0]}">${RV_BADGE[r.status][1]}</span><span class="note">${esc(r.text)}</span></div>`).join("")}` : ""}
-    ${m.habits.length ? `<h3>Habits outside your rules</h3>${m.habits.map(h => `<div class="rv-rule"><b>${esc(h.title)}</b><b class="${cls(h.net)}">${inr(h.net)}</b><span class="note">${plural(h.count, "trade")}</span></div>`).join("")}` : ""}
+    ${m.habits.length ? `<h3>Habits outside your rules</h3>${m.habits.map(h => `<div class="rv-rule"><b>${esc(h.title)}</b><b class="${cls(h.net)}">${inr(h.net)}</b><span class="note">${units(h)}${h.label ? `. ${esc(h.label)}${h.estimate ? ", an estimate" : ""}` : ""}</span></div>`).join("")}${m.habits.length > 1 ? `<p class="note mt-1">One trade can match several, so don't add these amounts together.</p>` : ""}` : ""}
     ${m.trades ? `<h3>Charges</h3><p class="note">${inr(m.charges, false)}: ${est ? (m.exact_days ? `exact on ${plural(m.exact_days, "day")}, estimated on ${est}` : "estimated") : "exact, from your ledger"}. ${chargeLine(m.charges_detail)}</p>` : ""}
     ${m.taken ? `<p class="note mt-1">${m.tagged} of ${plural(m.taken, "trade")} ${m.tagged === 1 && m.taken === 1 ? "has" : "have"} both a setup and a mood.</p>` : ""}</div>`;
 }

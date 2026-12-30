@@ -339,6 +339,32 @@ def _day_parts(per_exchange, rates):
     return dict(out)
 
 
+SAME_ENTRY = timedelta(seconds=60)   # trade files don't say which fills were one order, so fills this close together are one entry
+
+
+def _entry(entries, run, lots, f, q):
+    """The entry this fill belongs to: one decision to buy (or sell first), however many fills it took.
+
+    `run` holds the entries of the position that is open now. Fills join an entry when they came within 60 seconds
+    of its first fill. Fills in the same second are always together, as everywhere else in the journal.
+    Trades with no known time are never joined.
+    """
+    near = run[-1] if run else None
+    e = next((x for x in run if f["ts"] in x["times"]), None)
+    if not e and near and near["timed"] and f["time_known"] and f["ts"] - near["ts"] <= SAME_ENTRY:
+        e = near
+    if not e:
+        held = sum(abs(l[0]) for l in lots)
+        e = {"no": len(entries) + 1, "ts": f["ts"], "times": set(), "timed": f["time_known"], "side": 1 if q > 0 else -1, "qty": 0, "value": 0.0,
+             "avg_before": sum(abs(l[0]) * l[1] for l in lots) / held if held else None, "held": sorted({l[4]["no"] for l in lots})}
+        entries.append(e)
+        run.append(e)
+    e["times"].add(f["ts"])
+    e["qty"] += abs(q)
+    e["value"] += abs(q) * f["price"]
+    return e
+
+
 def build_trips(fills, today: date, per_fill: float = 19.0, exact_day_charges=None, ledger=None, rates=None):
     """Pair fills first-in-first-out per contract (symbol + expiry + strike + call/put).
 
@@ -350,16 +376,18 @@ def build_trips(fills, today: date, per_fill: float = 19.0, exact_day_charges=No
     item-by-item breakdown; where the total is exact, the gap to the calculated items is
     shown as "Rounding and other".
     """
-    book = defaultdict(deque)   # contract -> open lots [signed qty, price, time, time known]
+    book = defaultdict(deque)   # contract -> open lots [signed qty, price, time, time known, entry]
+    entries, runs = [], {}      # every decision to enter, and those behind each contract's open position
     meta, trips, day_fills, day_cash = {}, [], defaultdict(int), defaultdict(float)
     day_ex = defaultdict(lambda: defaultdict(lambda: [0, 0.0, 0.0]))   # day -> exchange -> [orders, buy, sell]
     day_other = defaultdict(int)   # day -> futures and share fills (flat estimate)
 
-    def trip(f, lot_px, lot_ts, lot_tk, m, side, exit_px, exit_ts, exit_tk, expired=False):
+    def trip(f, lot_px, lot_ts, lot_tk, came_in, m, side, exit_px, exit_ts, exit_tk, expired=False):
         return {"name": f["name"], "key": f["key"], "expiry": f["expiry"], "is_option": f["is_option"],
                 "is_future": f["is_future"], "side": side, "qty": m, "entry": lot_px, "exit": exit_px,
                 "in_ts": lot_ts, "out_ts": exit_ts, "gross": side * m * (exit_px - lot_px),
-                "turnover": m * (exit_px + lot_px), "time_known": lot_tk and exit_tk, "expired": expired}
+                "turnover": m * (exit_px + lot_px), "time_known": lot_tk and exit_tk, "expired": expired,
+                "entry_no": came_in["no"]}
 
     for f in sorted(fills, key=lambda f: (f["ts"], f["seq"])):
         day_fills[f["ts"].date()] += 1
@@ -380,13 +408,15 @@ def build_trips(fills, today: date, per_fill: float = 19.0, exact_day_charges=No
                 lot = lots[0]
                 m = min(abs(lot[0]), abs(q))
                 side = 1 if lot[0] > 0 else -1
-                trips.append(trip(f, lot[1], lot[2], lot[3], m, side, f["price"], f["ts"], f["time_known"]))
+                trips.append(trip(f, lot[1], lot[2], lot[3], lot[4], m, side, f["price"], f["ts"], f["time_known"]))
                 lot[0] -= side * m
                 q += side * m
                 if lot[0] == 0:
                     lots.popleft()
             else:
-                lots.append([q, f["price"], f["ts"], f["time_known"]])
+                if not lots:
+                    runs[f["key"]] = []
+                lots.append([q, f["price"], f["ts"], f["time_known"], _entry(entries, runs[f["key"]], lots, f, q)])
                 q = 0
 
     open_positions = []
@@ -397,8 +427,8 @@ def build_trips(fills, today: date, per_fill: float = 19.0, exact_day_charges=No
             continue
         if f["is_option"] and f["expiry"] and f["expiry"] < today:
             expiry_ts = datetime.combine(f["expiry"], time(15, 30))
-            for qty, px, ts, tk in left:
-                trips.append(trip(f, px, ts, tk, abs(qty), 1 if qty > 0 else -1, 0.0, expiry_ts, True, expired=True))
+            for qty, px, ts, tk, came_in in left:
+                trips.append(trip(f, px, ts, tk, came_in, abs(qty), 1 if qty > 0 else -1, 0.0, expiry_ts, True, expired=True))
         else:
             pos = sum(l[0] for l in left)
             open_positions.append({
@@ -406,7 +436,7 @@ def build_trips(fills, today: date, per_fill: float = 19.0, exact_day_charges=No
                 "avg_price": round(sum(abs(l[0]) * l[1] for l in left) / max(1, sum(abs(l[0]) for l in left)), 2),
                 "since": left[0][2].isoformat(sep=" "),
                 "key": key, "expiry": f["expiry"].isoformat() if f["expiry"] else None,
-                "lots": [{"qty": abs(l[0]), "price": l[1], "since": l[2].isoformat(sep=" "), "time_known": l[3]}
+                "lots": [{"qty": abs(l[0]), "price": l[1], "since": l[2].isoformat(sep=" "), "time_known": l[3], "entry_no": l[4]["no"]}
                          for l in left],
                 "note": "Past expiry: final settlement price unknown" if f["expiry"] and f["expiry"] < today else "",
             })
@@ -458,6 +488,8 @@ def build_trips(fills, today: date, per_fill: float = 19.0, exact_day_charges=No
     return trips, open_positions, {"total": sum(day_charges.values()), "source": source, "per_fill": per_fill,
                                    "estimated_days": sum(1 for v in day_source.values() if v in ("estimate", "calculated")),
                                    "detail": detail,
+                                   "entries": [{"no": e["no"], "side": e["side"], "qty": e["qty"], "price": e["value"] / e["qty"],
+                                                "avg_before": e["avg_before"], "held": e["held"], "time_known": e["timed"]} for e in entries],
                                    "exact_days": {d for d, v in day_source.items() if v not in ("estimate", "calculated")}}
 
 
@@ -553,6 +585,9 @@ PATTERNS = {
 }
 
 
+NOTHING_FLAGGED = "No rule breaks or flagged habits this week."
+
+
 def inr(x: float, sign: bool = True) -> str:
     """Format rupees the Indian way, e.g. −₹1,23,456."""
     neg = x < 0 and round(abs(x)) > 0
@@ -632,7 +667,7 @@ def analyze(fills, settings, today: date | None = None, exact_day_charges=None, 
     waiting = still_open(open_positions, found)
     tag_trips(trips, rules, waiting)
     for w in waiting:   # pattern notes read these from the position
-        w["lot"].update({k: w[k] for k in ("over_limit", "after_stop", "revenge")})
+        w["lot"].update({k: w[k] for k in ("over_limit", "after_stop", "revenge", "strategy")})
     max_trades, loss_limit, window = rules["max_trades"], rules["daily_loss"], int(rules["cool_off"])
 
     by_entry_day, by_exit_day = defaultdict(list), defaultdict(list)
@@ -757,7 +792,7 @@ def analyze(fills, settings, today: date | None = None, exact_day_charges=None, 
         if broke_open:
             notes.append(f"{_plural(broke_open, 'trade')} that broke a rule {'is' if broke_open == 1 else 'are'} still open, so there's no result yet.")
         if not (over_days or limit_days or broke_open or any(v["count"] for v in pat.values())):
-            notes.append("No rule breaks or flagged habits this week.")
+            notes.append(NOTHING_FLAGGED)
         weekly.append({
             "week_start": monday.isoformat(), "week_end": (monday + timedelta(days=4)).isoformat(),
             "pnl": s["pnl"], "trades": s["trades"], "win_rate": s["win_rate"], "green_days": green,
@@ -784,7 +819,7 @@ def analyze(fills, settings, today: date | None = None, exact_day_charges=None, 
             "nth": t["nth"], "nth_of_day": t["nth"], "day_pnl_before": t["day_pnl_before"],
             "over_limit": t["over_limit"], "after_stop": t["after_stop"], "revenge": t["revenge"],
             "expiry_day": t["expiry_day"], "held_into_expiry": t["held_into_expiry"], "broke": t["broke"],
-            "flags": t["flags"], "revenge_gap_min": t["revenge_gap_min"], "strategy": t["strategy"],
+            "flags": t["flags"], "revenge_gap_min": t["revenge_gap_min"], "strategy": t["strategy"], "entry_no": t["entry_no"],
             "minutes_held": round((t["out_ts"] - t["in_ts"]).total_seconds() / 60, 1),
         })
 
@@ -801,9 +836,10 @@ def analyze(fills, settings, today: date | None = None, exact_day_charges=None, 
         "weekly": weekly, "trades": out_trades, "open_positions": open_positions,
         "open_entries": [{"id": t["id"], "name": t["name"], "key": t["key"], "direction": "LONG" if t["side"] > 0 else "SHORT", "qty": t["qty"],
                           "avg_entry": round(t["entry"], 2), "entry": t["in_ts"].isoformat(sep=" "), "exit": None, "in_date": t["in_date"].isoformat(),
-                          "out_date": None, "net": None, "expiry": t["expiry"].isoformat() if t["expiry"] else None,
+                          "entry_no": t["lot"]["entry_no"], "out_date": None, "net": None, "expiry": t["expiry"].isoformat() if t["expiry"] else None,
                           **{k: t[k] for k in ("time_known", "strategy", "nth", "over_limit", "after_stop", "revenge", "revenge_gap_min", "expiry_day", "broke", "flags")}}
                          for t in waiting],
+        "entries": charges["entries"],   # read by habits.py
         "strategies": {"list": strategies.describe(found, out_trades, open_positions),
                        "separate": strategies.describe(apart, out_trades, open_positions)},
     }

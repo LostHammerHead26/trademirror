@@ -313,6 +313,18 @@ class Requests(Browser):
         self.assertEqual((r["days"][-1]["trades_taken"], r["days"][-1]["still_open"], len(r["trades"])), (3, 1, 2))
         self.assertEqual(self.ok("/api/simulate", {"rules": {"trade_limit": 2}})["all"]["blocked"], 1)
 
+    def test_averaging_down_and_oversizing_show_on_an_open_trade(self):
+        now = datetime.now()
+        exp, at = (now + timedelta(days=30)).strftime("%d-%m-%Y"), lambda n: (now - timedelta(days=n)).strftime("%d-%m-%Y")
+        row = lambda n, time, side, qty, price: f"{at(n)},NIFTY 25000 CE,{exp},{time}:00,{side},{qty},{price}"
+        rows = ["Trade Date,Symbol,Expiry,Trade Time,Side,Quantity,Price"] + [x for n in range(14, 4, -1) for x in (row(n, "10:00", "Buy", 65, 100), row(n, "10:20", "Sell", 65, 110))]
+        rows += [row(3, "10:00", "Buy", 130, 100), row(3, "10:30", "Buy", 65, 90)]
+        r = self.ok("/api/upload", "\n".join(rows).encode(), "mine.csv")
+        self.assertEqual([t["flags"] for t in r["open_entries"]], [["oversized"], ["averaging_down"]])
+        by = {p["key"]: (p["count"], p.get("open"), p["pnl"]) for p in r["patterns"]}
+        self.assertEqual((by["averaging_down"], by["oversized"], by["held_loser"]), ((0, 1, 0), (0, 1, 0), (0, 0, 0)))
+        self.assertNotIn("entries", r)
+
     def test_ledger_removal_scenario_and_commitment(self):
         r = self.ok("/api/upload", SAMPLE, "mine.csv")
         self.assertTrue(self.ok("/api/upload-ledger", LEDGER, "ledger.csv")["has_ledger"])

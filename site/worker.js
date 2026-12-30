@@ -1,9 +1,9 @@
 /* Runs the Python calculations in the background, inside this browser.
    Your data lives in the browser's own storage (IndexedDB) and is never sent anywhere. */
 const ENGINE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
-// The page asks for this file as worker.js?v=10, and the files below carry the same number, so a browser never
+// The page asks for this file as worker.js?v=11, and the files below carry the same number, so a browser never
 // mixes saved copies from two versions. Raise it in index.html and app.js with each update.
-const MODULES = ["strategies", "journal", "audit", "insights", "combos", "commitments", "risk", "simulator", "uploads", "tagging", "playbook", "similar", "review", "monthly", "replay", "pictures", "home", "web"];
+const MODULES = ["strategies", "journal", "audit", "insights", "combos", "commitments", "risk", "simulator", "uploads", "tagging", "playbook", "similar", "habits", "review", "monthly", "replay", "pictures", "home", "web"];
 
 const READS = ["/api/report", "/api/simulate", "/api/check", "/api/similar", "/api/file-kind", "/api/backup", "/api/picture"];   // these change nothing, so there is nothing to save
 

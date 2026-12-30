@@ -14,6 +14,7 @@ after charges, the habits that cost you money, and how well you keep to your own
 - **Playbook:** where you've clearly done better or worse than on your other trades.
 - **Pattern notes:** each trade shows how your earlier trades like it had gone, counting only what you knew before you took it.
 - **Option strategies:** straddles, strangles, spreads, butterflies and condors held together count as one trade with one result.
+- **Habits you measure:** averaging down, oversizing and holding losers too long, each compared with your usual at that moment. They never change your score.
 - **Check a trade:** your own record for a kind of trade before you take one, or "too few to judge".
 
 It describes your past trades only. It is not investment advice, and it can't place, change or cancel orders.

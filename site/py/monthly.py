@@ -10,6 +10,7 @@ from collections import defaultdict
 from datetime import date
 
 import audit
+import habits
 import insights
 import review
 from journal import inr
@@ -84,6 +85,16 @@ def compare(now, before):
     return out
 
 
+def _habit(p, taken):
+    """One habit over a month's trades. The habits in habits.py count entries and carry their own amount."""
+    base = {"key": p["key"], "title": p["title"], "label": p.get("label"), "estimate": bool(p.get("estimate")), "unit": p.get("unit") or ["trade", "trades"]}
+    if p.get("label"):
+        n, net = habits.amounts(taken, p["key"])
+        return {**base, "count": n, "net": net}
+    hit = [t for t in taken if p["key"] in t["flags"]]
+    return {**base, "count": len(hit), "net": round(sum(t["net"] for t in hit), 2)}
+
+
 def _month(month, days, trades, reviews, habit, patterns, today):
     closed = [t for t in trades if t["out_date"][:7] == month]
     taken = [t for t in trades if t["in_date"][:7] == month]
@@ -117,9 +128,7 @@ def _month(month, days, trades, reviews, habit, patterns, today):
         "one_trade": {"net": big["top_net"], "without": big["without_top"]} if n > 1 and big.get("driven") else None,
     }
     covered = {RULE_HABITS[r["id"]] for r in rules}
-    m["habits"] = sorted(({"key": p["key"], "title": p["title"], "count": len(hit), "net": round(sum(t["net"] for t in hit), 2)}
-                          for p in patterns if p["key"] not in covered
-                          for hit in [[t for t in taken if p["key"] in t["flags"]]] if hit), key=lambda h: h["net"])
+    m["habits"] = sorted((h for p in patterns if p["key"] not in covered for h in [_habit(p, taken)] if h["count"]), key=lambda h: h["net"])
     m["one_thing"] = one_thing(rules, taken, habit, len(trading))
     return m
 

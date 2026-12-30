@@ -114,7 +114,16 @@ def history(focus, patterns, count_today):
         return None
     if p["count"] <= count_today:
         return {"text": "This is the first day it shows up in your trades.", "conf": None}
+    if p.get("label"):   # measured per entry, and only part of those trades' result
+        return {"text": f"Across all your trades: {p['count']} {p['unit'][p['count'] != 1]}. {p['label']}: {inr(p['pnl'])}{' (an estimate)' if p['estimate'] else ''}.", "conf": p["conf"]}
     return {"text": f"Across all your trades, {p['count']} like this netted {inr(p['pnl'])}.", "conf": p.get("conf")}
+
+
+def _shown(key, taken, patterns):
+    """How often a habit showed up in some finished trades, counted the way its own card counts it."""
+    ts = [t for t in taken if t["net"] is not None and key in t["flags"]]
+    per_entry = any(p["key"] == key and p.get("label") for p in patterns)
+    return len({t["entry_no"] for t in ts}) if per_entry else len(ts)
 
 
 def _mark(day):
@@ -143,7 +152,7 @@ def build(report, done=None):
         thing = one_thing(res, tk, habit, streak)
         if thing:
             thing["commitment"] = as_commitment(thing["rule"], report["rules"]) if thing["rule"] else None
-            thing["history"] = history(thing, report["patterns"], sum(thing["habit"] in t["flags"] for t in tk if t["net"] is not None))
+            thing["history"] = history(thing, report["patterns"], _shown(thing["habit"], tk, report["patterns"]))
         prev = None
         if before and tk:      # did the rule from the day before hold this time?
             now = next((r for r in res if r["id"] == before["rule"]), None)

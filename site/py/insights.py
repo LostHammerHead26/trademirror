@@ -206,7 +206,8 @@ def _option_type(t):
 
 
 HABIT_WORD = {"expiry_day": "expiry-day", "overtrading": "over-the-limit", "revenge": "soon-after-a-loss",
-              "after_loss_limit": "past-the-loss-limit", "held_into_expiry": "held-into-expiry"}
+              "after_loss_limit": "past-the-loss-limit", "held_into_expiry": "held-into-expiry",
+              "averaging_down": "averaging-down", "oversized": "oversized"}
 
 
 def habit_seeds(patterns):
@@ -429,18 +430,24 @@ def rate_habits(patterns, trades):
 
 
 def main_habit(patterns):
-    """The costliest habit with enough trades to judge: strong evidence first, then the biggest loss. Or None."""
-    judged = [p for p in patterns if p["count"] and p["pnl"] < 0 and p["conf"] != "early"]
+    """The costliest habit with enough trades to judge: strong evidence first, then the biggest loss. Or None.
+    A habit made only of losing trades (holding losers too long) always looks costly, so it is never picked."""
+    judged = [p for p in patterns if p["count"] and p["pnl"] < 0 and p["conf"] != "early" and not p.get("loss_only")]
     return min(judged, key=lambda p: (p["conf"] != "strong", p["pnl"])) if judged else None
 
 
 def headline(patterns):
     """The habit that cost the most, judged with evidence. A habit seen on fewer than 10 trades is never
     called your costliest; if that's all there is, the headline says it's too early."""
-    costly = [p for p in patterns if p["count"] and p["pnl"] < 0]
+    costly = [p for p in patterns if p["count"] and p["pnl"] < 0 and not p.get("loss_only")]
     p = main_habit(patterns)
     if p:
         sure = "strong evidence" if p["conf"] == "strong" else "leaning, not proven yet"
+        if p.get("label"):   # measured per entry, and only part of those trades' result
+            text = (f"Your costliest habit is “{p['title'].lower()}”: {_counted(p)}. {p['label']}: {inr(p['pnl'])}{' (an estimate)' if p['estimate'] else ''}. "
+                    f"They won {pct_or_dash(p['win_rate'])} against {pct_or_dash(p['others_win_rate'])} on your other entries ({sure}). "
+                    f"Without {'the extra size' if p['estimate'] else 'them'} your total would be {'about ' if p['estimate'] else ''}{inr(p['pnl_without'])}.")
+            return text + (f" Most of that is one of them ({inr(p['top_net'])})." if p.get("driven") else "")
         text = (f"Your costliest habit is “{p['title'].lower()}”: {_plural(p['count'], 'trade')} netting {inr(p['pnl'])}, "
                 f"won {pct_or_dash(p['win_rate'])} against {pct_or_dash(p['others_win_rate'])} on your other trades ({sure}). "
                 f"Without those trades your total would be {inr(p['pnl_without'])}.")
@@ -450,8 +457,13 @@ def headline(patterns):
     if costly:
         p = min(costly, key=lambda p: p["pnl"])
         return (f"No habit has clearly cost you yet. The biggest loss so far is “{p['title'].lower()}”, "
-                f"but that's only {_plural(p['count'], 'trade')} ({inr(p['pnl'])}), too few to judge.")
+                f"but that's only {_counted(p)} ({inr(p['pnl'])}), too few to judge.")
     return None
+
+
+def _counted(p):
+    one, many = p.get("unit") or ("trade", "trades")
+    return f"{p['count']} {one if p['count'] == 1 else many}"
 
 
 def pct_or_dash(x):

@@ -43,6 +43,29 @@ def _names(rules):
             "big": "Bigger than your usual size"}
 
 
+def sizes(trades, positions):
+    """How big each entry was beside your usual, by entry number. The pattern note and the oversizing habit both use this.
+
+    "Usual" is the median of your earlier entries in the same index or stock, once there are 10. An entry is
+    everything you bought or sold in one go: closed in parts, filled in parts or still partly open, it is one.
+    Entries in an option strategy, or with no known time, are never called big.
+    """
+    rows = [(t["entry_no"], t["key"], t["qty"], bool(t.get("strategy")), t["time_known"]) for t in trades]
+    rows += [(l["entry_no"], p["key"], l["qty"], bool(l.get("strategy")), l["time_known"]) for p in positions for l in p["lots"]]
+    out, before = {}, defaultdict(list)
+    for no, key, qty, strategy, timed in rows:
+        e = out.setdefault(no, {"on": _underlying({"key": key}), "qty": 0, "skip": False})
+        e["qty"] += qty
+        e["skip"] = e["skip"] or strategy or not timed
+    for no in sorted(out):   # numbered in the order you took them
+        e = out[no]
+        u = before[e["on"]]
+        e["usual"] = median(u) if len(u) >= MIN_TRADES and not e["skip"] else None
+        e["big"] = e["usual"] is not None and e["qty"] >= BIG * e["usual"]
+        u.append(e["qty"])
+    return out
+
+
 def _open_entries(positions, trades):
     """Positions still open, with the same facts about the moment you entered as a closed trade has."""
     out = []
@@ -50,11 +73,10 @@ def _open_entries(positions, trades):
         lot, since = p["lots"][0], p["since"]
         d, timed = since[:10], lot["time_known"]
         e = {"open": p["key"], "ids": set(), "key": p["key"], "direction": p["direction"], "entry": since, "in_date": d,
-             "time_known": timed, "expiry": p["key"].partition("|")[2] or None, "qty": p["qty"], "did": set(), "strategy": p.get("strategy")}
+             "time_known": timed, "expiry": p["key"].partition("|")[2] or None, "entry_no": lot["entry_no"], "did": set(), "strategy": p.get("strategy")}
         # part of it may be closed already, and that part is a trade of its own
         same = [t for t in trades if (t["key"], t["entry"], t["direction"]) == (p["key"], since, p["direction"])]
         e["ids"] = {t["id"] for t in same}
-        e["qty"] += sum(t["qty"] for t in same)
         e["did"] = {k for k in ("revenge", "over_limit", "after_stop") if lot[k]}   # checked in journal.tag_trips, like any trade
         out.append(e)
     return out
@@ -67,22 +89,14 @@ def _entries(trades, positions, rules):
     for c in cards(trades):
         ts = [by_id[i] for i in c["ids"]]
         out.append({"open": None, "ids": set(c["ids"]), "key": ts[0]["key"], "direction": c["direction"], "entry": c["entry"],
-                    "in_date": c["in_date"], "time_known": c["time_known"], "expiry": ts[0].get("expiry"), "qty": c["qty"], "strategy": ts[0].get("strategy"),
+                    "in_date": c["in_date"], "time_known": c["time_known"], "expiry": ts[0].get("expiry"), "entry_no": ts[0]["entry_no"], "strategy": ts[0].get("strategy"),
                     "did": {k for k in ("revenge", "over_limit", "after_stop") if any(t[k] for t in ts)}})
-    opened = _open_entries(positions, trades)
-    for e in opened:   # the closed part of a position that is still open was entered at its full size
-        for x in out:
-            if x["ids"] and x["ids"] == e["ids"]:
-                x["qty"] = e["qty"]
-    out += opened
+    out += _open_entries(positions, trades)
     out.sort(key=lambda e: (e["entry"], min(e["ids"], default=0)))
-    sizes = defaultdict(list)
+    size = sizes(trades, positions)
     for e in out:
-        u = sizes[_underlying(e)]
-        if not e["strategy"] and len(u) >= MIN_TRADES and e["qty"] >= BIG * median(u):
+        if size[e["entry_no"]]["big"]:
             e["did"].add("big")
-        if not e["open"] or not e["ids"]:   # count an entry once, even when part of it is still open
-            u.append(e["qty"])
     return out
 
 
