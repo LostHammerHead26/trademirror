@@ -30,7 +30,7 @@ const picked = new Set();   // note keys of trades selected for bulk tagging
 let filter = blank(), sort = { key: "entry", dir: -1 };
 
 /* Requests go to a background worker in this browser (worker.js), never to a server. */
-const engine = new Worker("worker.js?v=9", { type: "module" }), waiting = new Map();
+const engine = new Worker("worker.js?v=10", { type: "module" }), waiting = new Map();
 let engineFailed = false, nextId = 1;
 const START_ERROR = "The app couldn't start. Check your internet connection and reload the page. It needs an up-to-date Chrome, Edge, Firefox or Safari.";
 function failEngine() {
@@ -638,10 +638,11 @@ function openDay(date) {
   const d = report.days.find(x => x.date === date); if (!d) return;
   const breaks = report.rule_breaks.filter(b => b.date === date), list = onDay(date);
   openPanel(`<div class="dlg-head"><h2>${fmtLong(date)}</h2>${closeBtn}</div><div class="amount-l ${cls(d.pnl)}">${inr(d.pnl)}</div>
-    ${facts([["Before charges", inr(d.gross)], ["Charges", inr(d.charges, false)], ...chargeRows(d.charges_detail), ["Trades taken", d.trades_taken], ["Win rate", pct(d.win_rate)], ["Lowest point of the day", inr(d.worst_point)]])}
+    ${facts([["Before charges", inr(d.gross)], ["Charges", inr(d.charges, false)], ...chargeRows(d.charges_detail), ["Trades taken", d.trades_taken + (d.still_open ? `, ${d.still_open} still open` : "")], ["Win rate", pct(d.win_rate)], ["Lowest point of the day", inr(d.worst_point)]])}
     ${breaks.length ? `<div class="msg" style="background:var(--flag-soft);color:var(--flag-ink)">${breaks.map(b => `<p><b>${esc(b.rule)}.</b> ${esc(b.detail)}</p>`).join("")}</div>` : d.clean ? `<div class="msg ok">You kept every rule this day.</div>` : `<div class="msg" style="background:var(--flag-soft);color:var(--flag-ink)">A trade this day broke one of your rules.</div>`}
     ${report.replays[date].events.length ? `<button type="button" class="btn ghost" style="margin:14px 0 22px" data-replay="${date}">Replay this day</button>` : ""}
-    <h3>Trades</h3>${tradeList(list)}`);
+    <h3>Trades</h3>${tradeList(list)}
+    ${report.open_entries.filter(t => t.in_date === date).map(t => `<p class="note mt-1">Still open: <b>${esc(t.name)}</b>, ${t.direction === "LONG" ? "bought" : "sold"} ${t.qty} at ${price(t.avg_entry)}${t.time_known ? `, ${fmtTime(t.entry)}` : ""}.</p>`).join("")}`);
 }
 function planBox(t) {
   const p = t.plan, side = t.direction === "LONG" ? `You bought at ${price(t.avg_entry)}, so the stop must be below that.` : `You sold at ${price(t.avg_entry)}, so the stop must be above that.`;
@@ -945,6 +946,7 @@ function rvResult() {
   const A = report.source !== "sample" && C && C.active, inWeek = A && A.week_start <= rv.date && rv.date <= A.week_end;
   const canCommit = t && t.commitment && report.source !== "sample" && C && !C.active;
   const cost = v.broke.count ? `<p class="mt-1">${plural(v.broke.count, "trade")} broke a rule, netting <b class="${cls(v.broke.net)}">${inr(v.broke.net)}</b>.${v.broke.others ? ` Your other ${plural(v.broke.others, "trade")} netted <b class="${cls(v.broke.others_net)}">${inr(v.broke.others_net)}</b>.` : ""}</p>` : "";
+  const openBroke = v.broke.open ? `<p class="mt-1">${plural(v.broke.open, "trade")} that broke a rule ${v.broke.open === 1 ? "is" : "are"} still open, so there's no result yet.</p>` : "";
   return `<div class="amount-l ${cls(d.pnl)}">${inr(d.pnl)}</div>
     <p class="note">${d.trades_closed ? `After ${inr(d.charges, false)} in charges (${d.charges_exact ? "exact" : "estimated"}). ${plural(d.trades_closed, "trade")} closed, won ${pct(d.win_rate)}.` : "No trades closed this day, so there's no result yet."} <button type="button" class="linkbtn" data-day="${rv.date}">See the trades</button>${report.replays[rv.date].events.length ? ` · <button type="button" class="linkbtn" data-replay="${rv.date}">Replay the day</button>` : ""}</p>
     ${left ? `<p class="note mt-1">${plural(left, "trade")} still ${left === 1 ? "needs" : "need"} a setup or mood. <button type="button" class="linkbtn" data-rv-step="2">Tag ${left === 1 ? "it" : "them"}</button></p>` : ""}
@@ -953,8 +955,8 @@ function rvResult() {
       ${canCommit ? `<button type="button" class="btn ghost" style="margin-top:12px" id="rvCommit">Make it a commitment</button>` : ""}</div>` : ""}
     <h3 style="margin:18px 0 8px">Your rules</h3>
     ${v.rules.map(r => `<div class="rv-rule"><b>${esc(r.name)}</b><span class="badge ${RV_BADGE[r.status][0]}">${RV_BADGE[r.status][1]}</span><span class="note">${esc(r.text)}</span></div>`).join("")}
-    ${cost}
-    ${d.trades_taken ? `<h3 class="like-sub">How trades like these had gone</h3><p class="note" style="margin-bottom:10px">Your record just before each trade. It describes the past and can't say how the next one goes.</p>
+    ${cost}${openBroke}
+    ${entriesOn(rv.date).length ? `<h3 class="like-sub">How trades like these had gone</h3><p class="note" style="margin-bottom:10px">Your record just before each trade. It describes the past and can't say how the next one goes.</p>
       ${entriesOn(rv.date).map(x => `<div class="like-trade"><div><b>${entryName(x.t)}${x.t.time_known ? ` <span class="note nw">${fmtTime(x.t.entry)}</span>` : ""}</b><span class="nw"><span class="note">This one</span> <b class="tnum ${cls(x.net)}">${inr(x.net)}</b></span></div>${likeThis(report.similar.entries[x.t.id], x.t.id, true)}</div>`).join("")}` : ""}
     ${v.before ? `<p class="note mt-1">After ${fmtDate(v.before.date)}, the one thing was: ${esc(v.before.title.replace(/^[A-Z]/, x => x.toLowerCase()))}. This day: <b>${{ kept: "kept", broken: "broken again", not_tested: "not tested", unknown: "can't tell" }[v.before.status]}</b>.</p>` : ""}
     ${inWeek ? `<p class="note mt-1">This week's commitment: ${esc(A.text)}. <span class="badge ${(COMMIT_BADGE[A.status] || [""])[0]}">${(COMMIT_BADGE[A.status] || ["", A.status])[1]}</span></p>` : ""}
@@ -1033,7 +1035,7 @@ function rpCard(e) {
     <h3>${esc(e.name)}</h3><p>${rpWhat(e)}${e.opened ? `. You opened it on ${fmtDate(e.opened)}` : ""}.</p>
     ${e.kind === "close" ? `<p><b class="${cls(e.net)}">${inr(e.net)}</b> after charges.</p>` : ""}
     ${e.broke.map(t => `<p><b>Broke a rule.</b> ${esc(t)}</p>`).join("")}${e.notes.map(t => `<p>${esc(t)}</p>`).join("")}
-    ${e.kind === "open" && tradeById(e.trade_ids[0]).chart ? `<p>${chartLink(e.trade_ids[0])}</p>` : ""}
+    ${e.kind === "open" && e.trade_ids.length && tradeById(e.trade_ids[0]).chart ? `<p>${chartLink(e.trade_ids[0])}</p>` : ""}
     ${odd ? `<p class="note">Your broker's file has this time, after the 15:30 close.</p>` : ""}</div>`;
 }
 function drawReplay() {

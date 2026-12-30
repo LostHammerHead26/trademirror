@@ -25,7 +25,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 
 import strategies
-from journal import inr
+from journal import inr, outcome
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(HERE, "data")
@@ -133,12 +133,13 @@ def week_end(week_start) -> datetime:
 # ---------------------------------------------------------------- judging
 
 def judge(c, trades, now: datetime):
-    """Work out a commitment's result from your trades. Only trades entered after it was saved,
-    and inside its Monday-Friday week, are judged."""
+    """Work out a commitment's result from your trades, including any still open (exit and net are None).
+    Only trades entered after it was saved, and inside its Monday-Friday week, are judged."""
     start = max(_dt(c["start"]), datetime.combine(date.fromisoformat(c["week_start"]), datetime.min.time()))
     end = week_end(c["week_start"])
     ended = now > end
     ins = [t for t in trades if start <= _dt(t["entry"]) <= end and t.get("time_known", True)]
+    trades = [t for t in trades if t["exit"]]
     by_day = defaultdict(list)
     for t in trades:                                     # all of the week's trades, for booked losses
         by_day[t["out_date"]].append(t)
@@ -156,7 +157,7 @@ def judge(c, trades, now: datetime):
                                        else _dt(t["entry"]).strftime("%H:%M") >= cut)]
     elif kind == "max_trades":
         per_day = defaultdict(list)
-        for t in sorted(ins, key=lambda t: (t["entry"], t["id"])):
+        for t in sorted(ins, key=lambda t: t["entry"]):   # keeps the order of trades opened together
             per_day[t["in_date"]].append(t)
         for v in per_day.values():
             order = list(dict.fromkeys(strategies.unit(t) for t in v))   # a strategy is one trade
@@ -179,7 +180,7 @@ def judge(c, trades, now: datetime):
         else:
             tested = any(_low_point(by_day[d], start) <= -p["amount"] for d in week_days)
     breaking = sorted(breaking, key=lambda t: t["entry"])
-    net = round(sum(t["net"] for t in breaking), 2)
+    net = round(sum(t["net"] or 0 for t in breaking), 2)
 
     if now < start and not ins:
         status = "upcoming"
@@ -192,7 +193,7 @@ def judge(c, trades, now: datetime):
     else:
         status = "kept" if ended else "kept_so_far"
     return {**c, "text": describe(kind, p), "status": status, "ended": ended, "trades_judged": len(ins),
-            "breaking_ids": [t["id"] for t in breaking], "breaking_net": net,
+            "breaking_ids": [t["id"] for t in breaking if t["exit"]], "breaking_net": net,
             "made_money": bool(breaking) and net > 0, "tested_when": TEMPLATES[kind]["tested"],
             "week_end": end.date().isoformat(), "summary": _summary(status, breaking, net, kind)}
 
@@ -209,7 +210,7 @@ def _low_point(day_trades, start):
 def _summary(status, breaking, net, kind):
     n = len(breaking)
     if status == "broken":
-        s = f"Broken by {n} trade{'s' if n != 1 else ''}, netting {inr(net)}."
+        s = f"Broken by {n} trade{'s' if n != 1 else ''}, {outcome(breaking)}."
         if net > 0:
             s += " Breaking it made money this time, but it still counts as broken."
         return s

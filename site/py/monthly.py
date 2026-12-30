@@ -33,15 +33,17 @@ def rule_rows(reviews):
     for day in reviews:
         for r in day["rules"]:
             x = rows.setdefault(r["id"], {"id": r["id"], "name": r["name"], "todo": r["todo"], "kept": 0, "broken": 0,
-                                          "not_tested": 0, "unknown": 0, "trades": 0, "net": 0.0})
+                                          "not_tested": 0, "unknown": 0, "trades": 0, "open": 0, "net": 0.0})
             x[r["status"]] += 1
             x["trades"] += len(r["trade_ids"])
+            x["open"] += r["open"]
             x["net"] += r["net"] or 0
     out = []
     for x in rows.values():
         x["net"] = round(x["net"], 2)
         if x["broken"]:
-            x["status"], x["text"] = "broken", f"Broken on {_s(x['broken'], 'day')}: {_s(x['trades'], 'trade')}, netting {inr(x['net'])}."
+            parts = [f"{_s(x['trades'], 'trade')}, netting {inr(x['net'])}"] * bool(x["trades"]) + [f"{x['open']} still open"] * bool(x["open"])
+            x["status"], x["text"] = "broken", f"Broken on {_s(x['broken'], 'day')}: {', and '.join(parts)}."
         elif x["kept"]:
             x["status"], x["text"] = "kept", f"Kept on {_s(x['kept'], 'day')}" + (f", not tested on {x['not_tested']}." if x["not_tested"] else ".")
         elif x["unknown"]:
@@ -62,6 +64,8 @@ def one_thing(rules, taken, habit, days):
     r = min([r for r in broken if r["broken"] > 1] or broken, key=lambda r: r["net"])
     why = f"You broke this rule on {r['broken']} of {_s(days, 'trading day')}. Those {_s(r['trades'], 'trade')} netted {inr(r['net'])}." \
         if r["trades"] != 1 else f"You broke this rule on {r['broken']} of {_s(days, 'trading day')}. That trade netted {inr(r['net'])}."
+    if not r["trades"]:
+        why = f"You broke this rule on {r['broken']} of {_s(days, 'trading day')}. There's no result yet, because {_s(r['open'], 'trade')} {'is' if r['open'] == 1 else 'are'} still open."
     if r["net"] > 0:
         why += " It made money, so check the rule audit: keep the rule, or change it on purpose."
     return {"kind": "rule", "rule": r["id"], "habit": RULE_HABITS[r["id"]], "title": r["todo"], "why": why}

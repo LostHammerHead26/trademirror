@@ -18,7 +18,6 @@ Describes past trades only. It never says whether to take a trade.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime
 from statistics import median
 
 import strategies
@@ -44,7 +43,7 @@ def _names(rules):
             "big": "Bigger than your usual size"}
 
 
-def _open_entries(positions, trades, rules):
+def _open_entries(positions, trades):
     """Positions still open, with the same facts about the moment you entered as a closed trade has."""
     out = []
     for p in positions:
@@ -56,17 +55,7 @@ def _open_entries(positions, trades, rules):
         same = [t for t in trades if (t["key"], t["entry"], t["direction"]) == (p["key"], since, p["direction"])]
         e["ids"] = {t["id"] for t in same}
         e["qty"] += sum(t["qty"] for t in same)
-        before = [t for t in trades if t["in_date"] == d and t["entry"] < since]
-        before += [q for q in positions if q is not p and q["since"][:10] == d and q["since"] < since]
-        if rules["max_trades"] and strategies.count([x for x in before if strategies.unit(x) != strategies.unit(p)]) + 1 > rules["max_trades"]:
-            e["did"].add("over_limit")
-        if timed:
-            closed = [t for t in trades if t["time_known"] and t["out_date"] == d and t["exit"] <= since and t["id"] not in e["ids"]]
-            if rules["daily_loss"] and round(sum(t["net"] for t in closed), 2) <= -rules["daily_loss"]:
-                e["did"].add("after_stop")
-            losses = strategies.losses(closed)
-            if losses and (datetime.fromisoformat(since) - datetime.fromisoformat(max(losses))).total_seconds() / 60 <= rules["cool_off"]:
-                e["did"].add("revenge")
+        e["did"] = {k for k in ("revenge", "over_limit", "after_stop") if lot[k]}   # checked in journal.tag_trips, like any trade
         out.append(e)
     return out
 
@@ -80,7 +69,7 @@ def _entries(trades, positions, rules):
         out.append({"open": None, "ids": set(c["ids"]), "key": ts[0]["key"], "direction": c["direction"], "entry": c["entry"],
                     "in_date": c["in_date"], "time_known": c["time_known"], "expiry": ts[0].get("expiry"), "qty": c["qty"], "strategy": ts[0].get("strategy"),
                     "did": {k for k in ("revenge", "over_limit", "after_stop") if any(t[k] for t in ts)}})
-    opened = _open_entries(positions, trades, rules)
+    opened = _open_entries(positions, trades)
     for e in opened:   # the closed part of a position that is still open was entered at its full size
         for x in out:
             if x["ids"] and x["ids"] == e["ids"]:

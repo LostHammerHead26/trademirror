@@ -213,8 +213,8 @@ def build_report():
         lead["commitment"] = _commitment(lead)
         for other in lead.get("also", []):
             other["commitment"] = _commitment(other)
-    report["commitments"] = commitments.view(trades if own else [])
-    report["scenarios"] = simulator.saved_view(trades) if own else []
+    report["commitments"] = commitments.view(trades + report["open_entries"] if own else [])
+    report["scenarios"] = simulator.saved_view(trades, report["open_entries"]) if own else []
     report["playbook"] = playbook.build(trades)
     report["indices"] = playbook.indices(trades)
     report["similar"] = similar.build(trades, report["open_positions"], report["rules"], report["strategies"]["list"])
@@ -508,7 +508,8 @@ def _route(path, body, name):
     if path == "/api/similar":
         return _similar(_json(body))
     if path == "/api/simulate":
-        return simulator.simulate(build_report()["trades"], _json(body).get("rules"))
+        r = build_report()
+        return simulator.simulate(r["trades"], _json(body).get("rules"), r["open_entries"])
     if path == "/api/backup":
         return make_backup()
     if path == "/api/restore":

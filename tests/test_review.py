@@ -45,7 +45,7 @@ class Rules(unittest.TestCase):
         d = review.build(report(trade(MON, "10:00", "10:30", -200), trade(MON, "11:00", "11:30", 500)))[0]
         self.assertEqual([(x["id"], x["status"]) for x in d["rules"]], [("limit", "kept"), ("stop", "not_tested"), ("cool", "kept")])
         self.assertEqual((d["one_thing"]["kind"], d["one_thing"]["history"]), ("keep", None))
-        self.assertEqual(d["broke"], {"count": 0, "net": 0, "others": 2, "others_net": 300})
+        self.assertEqual(d["broke"], {"count": 0, "net": 0, "others": 2, "others_net": 300, "open": 0})
 
     def test_no_loss_means_the_cool_off_was_not_tested(self):
         d = review.build(report(trade(MON, "10:00", "10:30", 200)))[0]

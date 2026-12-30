@@ -103,10 +103,11 @@ def describe(rules):
 
 # ---------------------------------------------------------------- the replay
 
-def replay(trades, rules):
-    """Return {trade id: reason it was blocked} for the trades these rules would have blocked."""
+def replay(trades, rules, waiting=()):
+    """Return {trade id: reason it was blocked} for the trades these rules would have blocked.
+    Trades still open (`waiting`) have no result to compare, but they take their place in the trade limit."""
     blocked, kept = {}, []
-    for t in sorted(trades, key=lambda t: (t["entry"], t["id"])):
+    for t in sorted([*sorted(trades, key=lambda t: t["id"]), *waiting], key=lambda t: t["entry"]):
         entered, day = _dt(t["entry"]), t["in_date"]
         timed = t.get("time_known", True)
         today = [k for k in kept if k["in_date"] == day]
@@ -127,7 +128,8 @@ def replay(trades, rules):
             if losses and (entered - max(_dt(x) for x in losses)).total_seconds() / 60 < rules["cool_off"]:
                 why = "cool_off"
         if why:
-            blocked[t["id"]] = why
+            if t["out_date"]:
+                blocked[t["id"]] = why
         else:
             kept.append(t)
     return blocked
@@ -177,19 +179,19 @@ def verdict(earlier, later):
     return {"key": "no_help", "text": "Didn't help on either earlier trades or the later check."}
 
 
-def simulate(trades, rules):
+def simulate(trades, rules, waiting=()):
     """Everything the simulator card shows for one set of rules."""
     rules = clean(rules)
     if not trades:
         return {"rules": rules, "text": describe(rules), "empty": True, "caveat": CAVEAT}
-    blocked = replay(trades, rules)
+    blocked = replay(trades, rules, waiting)
     out = {"rules": rules, "text": describe(rules), "empty": False, "caveat": CAVEAT,
            "all": compare(trades, blocked),
            "reasons": {why: sum(1 for v in blocked.values() if v == why) for why in set(blocked.values())}}
     big = max(trades, key=lambda t: abs(t["net"]))
     rest = [t for t in trades if t["id"] != big["id"]]
     out["without_biggest"] = {"trade_id": big["id"], "trade_net": round(big["net"], 2), "name": big.get("name", ""),
-                              "date": big["in_date"], **compare(rest, replay(rest, rules))} if rest else None
+                              "date": big["in_date"], **compare(rest, replay(rest, rules, waiting))} if rest else None
     early_days, late_days = split_days(trades)
     if late_days:
         ed, ld = set(early_days), set(late_days)
@@ -252,7 +254,7 @@ def delete(sid):
         _save(data)
 
 
-def saved_view(trades):
+def saved_view(trades, waiting=()):
     """Each saved scenario, tracked on trades entered after it was saved."""
     out = []
     for s in reversed(load()["items"]):
@@ -260,7 +262,7 @@ def saved_view(trades):
         item = {**s, "text": describe(s["rules"]), "since_trades": len(since)}
         if since:
             # Replay with the whole day's context, but count only trades entered after saving.
-            blocked = replay([t for t in trades if t["in_date"] >= since[0]["in_date"]], s["rules"])
+            blocked = replay([t for t in trades if t["in_date"] >= since[0]["in_date"]], s["rules"], waiting)
             item["since"] = compare(since, {i: w for i, w in blocked.items() if i in {t["id"] for t in since}})
         out.append(item)
     return out

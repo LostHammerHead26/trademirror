@@ -12,7 +12,7 @@ import threading
 from collections import defaultdict
 from datetime import datetime
 
-from journal import inr
+from journal import extras, inr, outcome
 from strategies import count
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -40,7 +40,7 @@ def _s(n, word):
 
 
 def _net(ts):
-    return round(sum(t["net"] for t in ts), 2)
+    return round(sum(t["net"] or 0 for t in ts), 2)   # a trade still open has no result yet
 
 
 # ---------------------------------------------------------------- one day against your rules
@@ -52,34 +52,36 @@ def rule_results(day, taken, closed, rules):
 
     def add(rid, name, todo, hit, held, text_broken):
         status, text = ("broken", text_broken(hit)) if hit else held
+        done = [t["id"] for t in hit if t["net"] is not None]
         out.append({"id": rid, "name": name, "todo": todo, "status": status, "text": text,
-                    "trade_ids": [t["id"] for t in hit], "net": _net(hit) if hit else None})
+                    "trade_ids": done, "open": len(hit) - len(done), "net": _net(hit) if hit else None})
 
     no_times = ("unknown", "These trades have no times, so this can't be checked.")
     none_taken = ("not_tested", "You opened no new trades.")
 
     if rules["max_trades"]:
-        n = rules["max_trades"]
+        n, left = rules["max_trades"], count(t for t in taken if t["net"] is None)
+        said = _s(count(taken), "trade") + (f", {left} still open" if left else "")
         add("limit", "Trade limit", f"Stop after {_s(n, 'trade')}", [t for t in taken if t["over_limit"]],
-            ("kept", f"{_s(count(taken), 'trade')}, and your limit is {n}.") if taken else none_taken,
-            lambda h: f"{_s(count(taken), 'trade')}, and your limit is {n}. The {'extra trade' if count(h) == 1 else _s(count(h), 'extra trade')} netted {inr(_net(h))}.")
+            ("kept", f"{said}, and your limit is {n}.") if taken else none_taken,
+            lambda h: f"{said}, and your limit is {n}. {extras(h)}")
     if rules["daily_loss"]:
         x = inr(rules["daily_loss"], False)
         add("stop", "Daily loss limit", f"Stop for the day once you're down {x}", [t for t in taken if t["after_stop"]],
             no_times if not timed else ("kept", f"Your booked loss reached {x}, and you opened nothing after that.") if day["hit_loss_limit"]
             else ("not_tested", f"Your booked loss never reached {x}."),
-            lambda h: f"You opened {_s(len(h), 'trade')} after your booked loss had reached {x}, netting {inr(_net(h))}.")
+            lambda h: f"You opened {_s(len(h), 'trade')} after your booked loss had reached {x}, {outcome(h)}.")
     if rules["cool_off"]:
         m = f"{rules['cool_off']:g} minutes"
         lost = any(t["net"] < 0 and t["time_known"] for t in closed)
         add("cool", "Cool-off after a loss", f"Wait {m} after a loss", [t for t in taken if t["revenge"]],
             no_times if not timed else ("kept", f"No trade opened within {m} of a loss.") if lost
             else ("not_tested", "You closed no trade at a loss."),
-            lambda h: f"You opened {_s(len(h), 'trade')} within {m} of a loss, netting {inr(_net(h))}.")
+            lambda h: f"You opened {_s(len(h), 'trade')} within {m} of a loss, {outcome(h)}.")
     if rules["no_expiry"]:
         add("expiry", "No expiry-day trades", "Keep to your no-expiry-day rule", [t for t in taken if t["expiry_day"]],
             ("kept", "You opened nothing that expired that day.") if taken else none_taken,
-            lambda h: f"You opened {_s(len(h), 'trade')} in contracts that expired that day, netting {inr(_net(h))}.")
+            lambda h: f"You opened {_s(len(h), 'trade')} in contracts that expired that day, {outcome(h)}.")
     return out
 
 
@@ -100,7 +102,7 @@ def one_thing(results, taken, habit, streak):
     kept = "You kept every rule that could be checked." if any(r["status"] == "unknown" for r in results) else "You broke none of your rules."
     if seen:
         return {"kind": "habit", "rule": None, "habit": habit["key"], "title": f"Watch one habit: {habit['title'].lower()}",
-                "why": f"{kept} But {_s(len(seen), 'trade')} showed your main habit to watch, netting {inr(_net(seen))}."}
+                "why": f"{kept} But {_s(len(seen), 'trade')} showed your main habit to watch, {outcome(seen)}."}
     return {"kind": "keep", "rule": None, "habit": None, "title": "Keep to your rules again",
             "why": kept + (f" That's {streak} trading days in a row." if streak > 1 else "")}
 
@@ -126,28 +128,32 @@ def build(report, done=None):
     for t in report["trades"]:
         taken[t["in_date"]].append(t)
         closed[t["out_date"]].append(t)
+    for t in report.get("open_entries") or []:   # taken that day too, just without a result yet
+        taken[t["in_date"]].append(t)
     habit = next((p for p in report["patterns"] if p["key"] == report.get("habit")), None)
     out, before, streak = [], None, 0
     for d in report["days"]:
         date, tk, cl = d["date"], taken[d["date"]], closed[d["date"]]
         res = rule_results(d, tk, cl, report["rules"])
         broke = [t for t in tk if t["broke"]]
+        ended, left = [t for t in tk if t["net"] is not None], count(t for t in broke if t["net"] is None)
+        bad = [t for t in ended if t["broke"]]
         if tk:
             streak = 0 if broke else streak + 1
         thing = one_thing(res, tk, habit, streak)
         if thing:
             thing["commitment"] = as_commitment(thing["rule"], report["rules"]) if thing["rule"] else None
-            thing["history"] = history(thing, report["patterns"], sum(thing["habit"] in t["flags"] for t in tk))
+            thing["history"] = history(thing, report["patterns"], sum(thing["habit"] in t["flags"] for t in tk if t["net"] is not None))
         prev = None
         if before and tk:      # did the rule from the day before hold this time?
             now = next((r for r in res if r["id"] == before["rule"]), None)
             prev = {"date": before["date"], "title": before["title"], "status": now["status"]} if now else None
         mark = done.get(date)
         out.append({"date": date, "rules": res, "one_thing": thing, "before": prev,
-                    "broke": {"count": len(broke), "net": _net(broke), "others": len(tk) - len(broke),
-                              "others_net": _net(t for t in tk if not t["broke"])},
+                    "broke": {"count": len(bad), "net": _net(bad), "others": len(ended) - len(bad),
+                              "others_net": _net(t for t in ended if not t["broke"]), "open": left},
                     # new trades for a finished day make it worth another look
-                    "reviewed": isinstance(mark, dict) and mark.get("trades") == _mark(d)})
+                    "closed": d["trades_closed"], "reviewed": isinstance(mark, dict) and mark.get("trades") == _mark(d)})
         if tk:
             before = {"date": date, "rule": thing["rule"], "title": thing["title"]} if thing and thing["rule"] else None
     return out

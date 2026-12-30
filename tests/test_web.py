@@ -9,6 +9,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -301,6 +302,16 @@ class Requests(Browser):
         r = self.ok("/api/settings", {"max_trades_per_day": 6, "default_stop_pct": 30})
         self.assertEqual((r["settings"]["max_trades_per_day"], r["settings"]["default_stop_pct"]), (6, 30))
         self.assertEqual(self.ok("/api/settings", {"data_source": "sample"})["source"], "upload")
+
+    def test_a_trade_still_open_counts_in_the_report_and_simulator(self):
+        now = datetime.now()
+        day, exp = (now - timedelta(days=2)).strftime("%d-%m-%Y"), (now + timedelta(days=30)).strftime("%d-%m-%Y")
+        row = lambda k, at, side, price: f"{day},NIFTY {k} CE,{exp},{at}:00,{side},65,{price}"
+        rows = ["Trade Date,Symbol,Expiry,Trade Time,Side,Quantity,Price", row(25000, "10:00", "Buy", 100), row(25000, "10:20", "Sell", 110),
+                row(25100, "11:00", "Buy", 100), row(25200, "12:00", "Buy", 100), row(25200, "12:20", "Sell", 110)]
+        r = self.ok("/api/upload", "\n".join(rows).encode(), "mine.csv")
+        self.assertEqual((r["days"][-1]["trades_taken"], r["days"][-1]["still_open"], len(r["trades"])), (3, 1, 2))
+        self.assertEqual(self.ok("/api/simulate", {"rules": {"trade_limit": 2}})["all"]["blocked"], 1)
 
     def test_ledger_removal_scenario_and_commitment(self):
         r = self.ok("/api/upload", SAMPLE, "mine.csv")

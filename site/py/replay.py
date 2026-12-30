@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from journal import inr
+from journal import inr, outcome
 
 
 def _s(n, word):
@@ -17,7 +17,7 @@ def _s(n, word):
 
 
 def _net(ts):
-    return round(sum(t["net"] for t in ts), 2)
+    return round(sum(t["net"] or 0 for t in ts), 2)
 
 
 def _hm(ts):
@@ -55,19 +55,19 @@ def _events(date, trades, rules):
     for g in _group([t for t in trades if t["out_date"] == date], "exit"):
         # at the same second a closing comes before the next opening, but never before its own
         moments.append((g[0]["exit"], 2 if any(t["entry"] == t["exit"] for t in g) else 0, "close", g))
-    moments.sort(key=lambda m: (m[0], m[1], m[3][0]["id"]))
+    moments.sort(key=lambda m: (m[0], m[1], m[3][0]["net"] is None, str(m[3][0]["id"]).zfill(9)))
 
     out, booked, stopped, live = [], 0.0, False, {t["id"] for t in trades if t["in_date"] < date}
     carried = len(live)
     for ts, _, kind, g in moments:
         qty = sum(t["qty"] for t in g)
         price = sum(t["qty"] * t["avg_entry" if kind == "open" else "avg_exit"] for t in g) / qty
-        e = {"kind": kind, "time": _hm(ts), "name": g[0]["name"], "trade_ids": [t["id"] for t in g], "qty": qty,
+        e = {"kind": kind, "time": _hm(ts), "name": g[0]["name"], "trade_ids": [t["id"] for t in g if t["net"] is not None], "qty": qty,
              "price": round(price, 2), "long": g[0]["direction"] == "LONG", "broke": [], "notes": []}
         if kind == "open":
             nth = [t["nth"] for t in g]
             e["nth"], e["broke"] = [nth[0], nth[-1]], _broken(g, booked, rules)
-            live |= set(e["trade_ids"])
+            live |= {t["id"] for t in g}
             if rules["max_trades"] and nth[0] <= rules["max_trades"] == nth[-1]:
                 e["notes"].append(f"That was the last trade your limit of {rules['max_trades']} allows.")
         else:
@@ -104,11 +104,12 @@ def _look_back(events, taken, earlier_days):
         lines.append(f"{_s(n, 'trade')} from an earlier day closed here, netting {inr(_net(earlier_days))}.")
     first = next((e for e in events if e["broke"]), None)
     if first:
-        at = min(t["nth"] for t in taken if t["id"] in first["trade_ids"])
+        at = first["nth"][0]
         later, earlier = [t for t in taken if t["nth"] >= at], [t for t in taken if t["nth"] < at]
-        text = f"You first broke a rule at {first['time']}. From then on you opened {_s(len(later), 'trade')}, netting {inr(_net(later))}."
+        text = f"You first broke a rule at {first['time']}. From then on you opened {_s(len(later), 'trade')}, {outcome(later)}."
         if earlier:
-            text += f" The {'one' if len(earlier) == 1 else len(earlier)} before that netted {inr(_net(earlier))}."
+            text += f" The {'one' if len(earlier) == 1 else len(earlier)} before that" + (
+                f" netted {inr(_net(earlier))}." if all(t["net"] is not None for t in earlier) else f": {outcome(earlier)}.")
         lines.append(text)
     elif taken:
         lines.append("You broke none of your rules this day.")
@@ -124,6 +125,8 @@ def build(report):
     for t in report["trades"]:
         for d in {t["in_date"], t["out_date"]}:
             by_day[d].append(t)
+    for t in report.get("open_entries") or []:
+        by_day[t["in_date"]].append(t)
     out = {}
     for d in report["days"]:
         trades = by_day[d["date"]]

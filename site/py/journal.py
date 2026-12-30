@@ -486,18 +486,34 @@ def match_strategies(trips, open_positions, separate):
     return found
 
 
-def tag_trips(trips, rules):
+def still_open(open_positions, found):
+    """Every buy or sell that hasn't been closed yet, in the same form as a trip but with no result.
+    Each one counts as the trade it becomes when you close it, so closing it never changes the day's count."""
+    of = {r: n for n, s in enumerate(found, 1) for r in s["refs"]}
+    out = []
+    for p in open_positions:
+        side = 1 if p["direction"] == "LONG" else -1
+        for n, l in enumerate(p["lots"]):
+            ts = datetime.fromisoformat(l["since"])
+            out.append({"id": f"open:{p['key']}:{n}", "name": p["name"], "key": p["key"], "side": side, "qty": l["qty"], "entry": l["price"],
+                        "in_ts": ts, "in_date": ts.date(), "out_date": None, "expiry": date.fromisoformat(p["expiry"]) if p["expiry"] else None,
+                        "is_option": False, "time_known": l["time_known"], "net": None, "strategy": of.get(strategies.ref(p["key"], side, ts)), "lot": l})
+    return out
+
+
+def tag_trips(trips, rules, waiting=()):
     """Walk each day in entry order and record the rule state at the moment each trip was entered.
-    A strategy is one trade: its contracts share a number, and only its overall result can be a loss."""
+    A strategy is one trade: its contracts share a number, and only its overall result can be a loss.
+    `waiting` holds entries still open: they take their place in the count and are checked the same way."""
     by_day = defaultdict(list)
-    for t in trips:
+    for t in sorted([*trips, *waiting], key=lambda t: t["in_ts"]):
         by_day[t["in_date"]].append(t)
     for d, day in by_day.items():
         number = {}
         for t in day:
             n = t["nth"] = number.setdefault(strategies.unit(t), len(number) + 1)
             t["over_limit"] = bool(rules["max_trades"]) and n > rules["max_trades"]
-            t["expiry_day"] = bool(t["expiry"]) and t["expiry"] == t["out_date"]
+            t["expiry_day"] = bool(t["expiry"]) and t["expiry"] == (t["out_date"] or t["in_date"])
             t["held_into_expiry"] = bool(t["is_option"] and t["expiry"] and t["in_date"] < t["expiry"] <= t["out_date"])
             t["day_pnl_before"] = None
             t["after_stop"] = t["revenge"] = False
@@ -558,6 +574,22 @@ def _plural(n, word):
     return f"{n} {word}" + ("" if n == 1 else "s")
 
 
+def outcome(ts):
+    """"netting +₹500", or what can honestly be said while some of these trades are still open."""
+    done, left = [t for t in ts if t["net"] is not None], strategies.count(t for t in ts if t["net"] is None)
+    if not done:
+        return "still open, so there's no result yet"
+    return f"netting {inr(sum(t['net'] for t in done))}" + (f" so far, with {left} still open" if left else "")
+
+
+def extras(ts, number=False):
+    """What the trades past your limit made, or that some are still open."""
+    n = strategies.count(ts)
+    if any(t["net"] is None for t in ts):
+        return f"{_plural(n, 'extra trade')}, {outcome(ts)}."
+    return f"The {_plural(n, 'extra trade') if number or n > 1 else 'extra trade'} netted {inr(sum(t['net'] for t in ts))}."
+
+
 def _rounded(detail):
     """Charge items in a fixed order, rounded; items that are ₹0 are left out."""
     return {k: round(detail[k], 2) for k in CHARGE_PARTS if k in detail and round(detail[k], 2)}
@@ -597,13 +629,18 @@ def analyze(fills, settings, today: date | None = None, exact_day_charges=None, 
     trips, open_positions, charges = build_trips(fills, today, per_fill, exact_day_charges, ledger, rates)
     rules = rules_from_settings(settings)
     found, apart = match_strategies(trips, open_positions, separate)
-    tag_trips(trips, rules)
+    waiting = still_open(open_positions, found)
+    tag_trips(trips, rules, waiting)
+    for w in waiting:   # pattern notes read these from the position
+        w["lot"].update({k: w[k] for k in ("over_limit", "after_stop", "revenge")})
     max_trades, loss_limit, window = rules["max_trades"], rules["daily_loss"], int(rules["cool_off"])
 
     by_entry_day, by_exit_day = defaultdict(list), defaultdict(list)
     for t in trips:
         by_entry_day[t["in_date"]].append(t)
         by_exit_day[t["out_date"]].append(t)
+    for t in waiting:
+        by_entry_day[t["in_date"]].append(t)
 
     # --- day by day (P&L is booked on the day a trip closes)
     days = []
@@ -619,6 +656,7 @@ def analyze(fills, settings, today: date | None = None, exact_day_charges=None, 
         day_detail = _detail(closed)
         days.append({
             "date": d.isoformat(), "weekday": d.strftime("%a"), "trades_taken": strategies.count(taken), "contracts_taken": len(taken),
+            "still_open": strategies.count(t for t in taken if t["net"] is None),
             "trades_closed": s["trades"], "pnl": s["pnl"], "gross": s["gross"], "charges": s["charges"],
             "charges_detail": day_detail,
             "charges_exact": bool(closed) and all(x in charges["exact_days"] for t in closed for x in (t["in_date"], t["out_date"])),
@@ -652,13 +690,12 @@ def analyze(fills, settings, today: date | None = None, exact_day_charges=None, 
             extra = [t for t in by_entry_day[dd] if t["over_limit"]]
             rule_breaks.append({
                 "date": d["date"], "rule": "Max trades per day",
-                "detail": f"{d['trades_taken']} trades taken (limit {max_trades}). "
-                          f"The {_plural(strategies.count(extra), 'extra trade')} netted {inr(sum(t['net'] for t in extra))}.",
+                "detail": f"{d['trades_taken']} trades taken (limit {max_trades}). {extras(extra, True)}",
             })
         if d["hit_loss_limit"]:
             after = [t for t in by_entry_day.get(dd, []) if t["after_stop"]]
             msg = f"Booked loss reached {inr(d['worst_point'])} (limit {inr(-loss_limit)}). "
-            msg += (f"You took {_plural(len(after), 'more trade')} after that, netting {inr(sum(t['net'] for t in after))}."
+            msg += (f"You took {_plural(len(after), 'more trade')} after that, {outcome(after)}."
                     if after else "You stopped trading after that.")
             rule_breaks.append({"date": d["date"], "rule": "Daily loss limit", "detail": msg})
 
@@ -681,23 +718,25 @@ def analyze(fills, settings, today: date | None = None, exact_day_charges=None, 
         def fmt_day(d):
             return datetime.fromisoformat(d["date"]).strftime("%a %d %b")
 
-        notes = [f"Net result {inr(s['pnl'])} after charges from {_plural(s['trades'], 'trade')}, "
-                 f"win rate {s['win_rate'] if s['win_rate'] is not None else '–'}%."]
+        notes = [f"Net result {inr(s['pnl'])} after charges from {_plural(s['trades'], 'trade')}, win rate {s['win_rate']}%."
+                 if s["trades"] else "No trades closed this week, so there's no result yet."]
         if active:
             notes.append(f"{_plural(green, 'green day')}, {_plural(red, 'red day')}. "
                          f"Best day {fmt_day(best)} ({inr(best['pnl'])}), worst day {fmt_day(worst)} ({inr(worst['pnl'])}).")
-        if prev_pnl is not None:
+        if prev_pnl is not None and s["trades"]:
             notes.append(f"Compared with the week before ({inr(prev_pnl)}), this week was "
                          f"{'better' if s['pnl'] > prev_pnl else 'worse' if s['pnl'] < prev_pnl else 'the same'}.")
         pat = {}
         for p in PATTERNS:
             hit = [t for t in wtrades if p in t["flags"]]
             pat[p] = {"count": len(hit), "pnl": round(sum(t["net"] for t in hit), 2)}
+        opened = [t for t in waiting if monday <= t["in_date"] < monday + timedelta(days=7)]
         over_days = sum(1 for d in wdays if d["broke_max_trades"])
         limit_days = sum(1 for d in wdays if d["hit_loss_limit"])
         if over_days:
-            notes.append(f"You went over your {max_trades}-trade limit on {_plural(over_days, 'day')}; "
-                         f"the {_plural(pat['overtrading']['count'], 'extra trade')} netted {inr(pat['overtrading']['pnl'])}.")
+            extra = pat["overtrading"]
+            notes.append(f"You went over your {max_trades}-trade limit on {_plural(over_days, 'day')}"
+                         + (f"; the {_plural(extra['count'], 'extra trade')} netted {inr(extra['pnl'])}." if extra["count"] else "."))
         if pat["revenge"]["count"]:
             notes.append(f"{_plural(pat['revenge']['count'], 'trade')} opened within {window} minutes of a loss, "
                          f"netting {inr(pat['revenge']['pnl'])}.")
@@ -712,8 +751,12 @@ def analyze(fills, settings, today: date | None = None, exact_day_charges=None, 
             after = pat["after_loss_limit"]
             notes.append(f"Your daily loss limit was reached on {_plural(limit_days, 'day')}; "
                          + (f"{_plural(after['count'], 'trade')} taken after that netted {inr(after['pnl'])}."
-                            if after["count"] else "you stopped trading after reaching it."))
-        if not (over_days or limit_days or any(v["count"] for v in pat.values())):
+                            if after["count"] else "a trade you took after that is still open." if any(t["after_stop"] for t in opened)
+                            else "you stopped trading after reaching it."))
+        broke_open = strategies.count(t for t in opened if t["broke"])
+        if broke_open:
+            notes.append(f"{_plural(broke_open, 'trade')} that broke a rule {'is' if broke_open == 1 else 'are'} still open, so there's no result yet.")
+        if not (over_days or limit_days or broke_open or any(v["count"] for v in pat.values())):
             notes.append("No rule breaks or flagged habits this week.")
         weekly.append({
             "week_start": monday.isoformat(), "week_end": (monday + timedelta(days=4)).isoformat(),
@@ -756,6 +799,11 @@ def analyze(fills, settings, today: date | None = None, exact_day_charges=None, 
         "charge_labels": CHARGE_PARTS,
         "rules": rules, "headline": headline, "days": days, "patterns": patterns, "rule_breaks": rule_breaks,
         "weekly": weekly, "trades": out_trades, "open_positions": open_positions,
+        "open_entries": [{"id": t["id"], "name": t["name"], "key": t["key"], "direction": "LONG" if t["side"] > 0 else "SHORT", "qty": t["qty"],
+                          "avg_entry": round(t["entry"], 2), "entry": t["in_ts"].isoformat(sep=" "), "exit": None, "in_date": t["in_date"].isoformat(),
+                          "out_date": None, "net": None, "expiry": t["expiry"].isoformat() if t["expiry"] else None,
+                          **{k: t[k] for k in ("time_known", "strategy", "nth", "over_limit", "after_stop", "revenge", "revenge_gap_min", "expiry_day", "broke", "flags")}}
+                         for t in waiting],
         "strategies": {"list": strategies.describe(found, out_trades, open_positions),
                        "separate": strategies.describe(apart, out_trades, open_positions)},
     }

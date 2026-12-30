@@ -17,7 +17,7 @@ def steps(report):
     if not report["trades"]:
         return [{"id": "add", "title": "Add your tradebook", "text": "There are no closed trades in this data yet.", "button": "Add file"}]
     out = []
-    last = (report.get("reviews") or [None])[-1]
+    last = ([v for v in report.get("reviews") or [] if v.get("closed", 1)] or [None])[-1]   # a day with nothing closed can wait
     waiting = report["tagging"]["recent"]
     if last and not last["reviewed"]:
         todo = sum(c["in_date"] == last["date"] for c in waiting)
