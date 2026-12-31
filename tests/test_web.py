@@ -98,6 +98,17 @@ class SampleAccount(Browser):
         self.assertIn(f"The call lost ₹{round(-last['legs'][0]['net']):,} and the put made ₹{round(last['legs'][1]['net']):,}", text)
         self.assertIn(f"won {note['win_rate']}% and lost ₹{round(-note['net']):,} after charges", text)
 
+    def test_the_case_study_quotes_the_measured_habits_correctly(self):
+        r = self.ok("/api/report")
+        with open(self.CASE, encoding="utf-8") as f:
+            text = f.read()
+        big, total = next(p for p in r["patterns"] if p["key"] == "oversized"), r["summary"]["pnl"]
+        self.assertEqual(big["conf"], "leaning")
+        self.assertIn(f"{big['count']} entries were at least 1.5 times the usual size, and the extra quantity made about ₹{round(big['pnl']):,}.", text)
+        self.assertIn(f"down about ₹{round(big['pnl'] - total):,} instead of up ₹{round(total):,}.", text)
+        self.assertIn(f"The extra size made ₹{round(big['pnl']):,} across {big['count']} entries. "
+                      f"These entries won {big['win_rate']}% of the time, against {big['others_win_rate']}% for the others.", text)
+
     def test_the_report_cards_cover_the_whole_sample(self):
         r = self.ok("/api/report")
         self.assertAlmostEqual(sum(m["pnl"] for m in r["months"]), r["summary"]["pnl"], delta=1)
